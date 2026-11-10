@@ -13,7 +13,7 @@
 ![MongoDB](https://img.shields.io/badge/MongoDB-Atlas-47A248?logo=mongodb&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-Java-3DDC84?logo=android&logoColor=white)
 
-[Try it in 30 seconds](#try-it-in-30-seconds) · [How it works](#how-it-works) · [Fraud engine](#the-fraud-engine) · [Engineering highlights](#engineering-highlights) · [Run locally](#run-it-locally)
+[Try it in 30 seconds](#try-it-in-30-seconds) · [How it works](#how-it-works) · [Fraud engine](#the-fraud-engine) · [Engineering highlights](#engineering-highlights) · [Benchmarks](#performance-and-reliability-benchmarks) · [Run locally](#run-it-locally)
 
 </div>
 
@@ -101,6 +101,162 @@ These are real bugs found while testing against a physical device and live data,
 - **A fix whose root cause was deeper than the report.** Adding pivot-word handling fixed "but" but not "however". The real cause was elsewhere in the negation scoping, found by reproducing the failing messages first.
 - **Offline-first delivery.** SMS events are stored in a local SQLite queue with a SHA-256 event ID and retried through `JobScheduler`, so a network drop loses nothing and a retry never double-counts.
 - **Idempotent background job.** Missed-dose detection is IST-aware, writes alerts with source linking, and is backed by a unique log per medication per date.
+- **A CPU bottleneck hiding in the scorer.** Throughput flattened at about 96 req/s under load. Isolating the scorer showed it cost 0.11 ms with no history but 8.96 ms with 100 history items, because the IST-hour helper built a new `Intl.DateTimeFormat` for every history item. Replacing it with fixed-offset arithmetic took scoring to 0.06 ms per call and roughly 2.6x the throughput at 20 users. Details in [Benchmarks](#performance-and-reliability-benchmarks).
+- **A race that wasted LLM calls.** The duplicate check ran before the Gemini call but the write ran after it, so 20 concurrent identical requests made 18 Gemini calls for one transaction. A single-flight guard keyed on the SHA-256 fingerprint cut that to 1.
+
+---
+
+## Performance and reliability benchmarks
+
+These numbers come from profiling and load-testing the ingestion path (`POST /api/transactions/ingest-sms`), not from guesses. Every figure below was measured by scripts that are in the repo, so you can re-run them.
+
+> **Read this first.** All numbers are **local, single-machine** measurements with **Gemini mocked**. They show how the code behaves relative to itself, before and after a change. They are not production capacity and they say nothing about Render or Vercel.
+
+### Test conditions
+
+| Item | Value |
+|---|---|
+| Machine | Windows 11 laptop, AMD Ryzen 5 5500U (6 cores / 12 threads), 15.3 GB RAM |
+| Runtime | Node 22, single Node process |
+| Database | MongoDB 7 in Docker, throwaway `suraksha_load` and `suraksha_bench` databases (not Atlas) |
+| Gemini | Mocked, no real API calls, so latencies exclude real Gemini time |
+| Load tool | k6 v2.3.0, 30-second runs per load level |
+| Auth | Family JWT, one seeded elder and one seeded family |
+| Not measured | Render and Vercel. A free-tier instance would distort the results and burn Gemini quota |
+
+The laptop was also running k6, the server and Docker at the same time, so the numbers are conservative.
+
+### Results at a glance
+
+| Change | Before | After |
+|---|---|---|
+| Fraud scoring cost per call (100 history items) | 8.96 ms | 0.06 ms (p95 0.12 ms), about 150x faster |
+| New-transaction throughput, 20 users | 57.9 to 59.7 req/s | 155.4 req/s |
+| New-transaction p95 latency, 20 users | 498 to 512 ms | 166 ms |
+| Gemini calls for 20 concurrent identical requests | 18 (17 redundant) | 1 |
+
+### 1. A CPU bottleneck in fraud scoring
+
+**How it was found.** Under load, throughput on new transactions flattened at about 96 req/s once concurrency passed roughly 50 users, with 0% errors. A flat ceiling with no errors points at CPU on a single-threaded process. A 10,000-call benchmark of `calculateFraudSignals` measured about 12 ms per call, which matches that ceiling.
+
+**How it was isolated.** `scripts/bench-scoring2.js` runs the scorer with a controlled history size:
+
+| History items | Time per call |
+|---:|---:|
+| 0 | 0.11 ms |
+| 100 | 8.96 ms |
+
+Cost scaled with history, so the problem was inside the per-history-item work.
+
+**Root cause.** `getISTHour` in `src/utils/fraudSignals.js` built a new `Intl.DateTimeFormat` for every history item, which is roughly 100 constructions for every scored transaction. `Intl.DateTimeFormat` is expensive to construct.
+
+**Fix.** IST is a fixed UTC+5:30 with no daylight saving, so no formatter is needed. The helper is now plain arithmetic:
+
+```js
+new Date(date.getTime() + IST_OFFSET_MS).getUTCHours()
+```
+
+**Result.** New-transaction path, `POST /api/transactions/ingest-sms`, Gemini mocked, 0% errors and 100% of checks passing in every run:
+
+| Virtual users | Before: req/s | Before: p95 | After: req/s | After: p95 |
+|---:|---:|---:|---:|---:|
+| 20 | 57.9 / 59.7 | 498 / 512 ms | 155.4 | 166 ms |
+| 50 | 86.8 / 89.7 | 800 / 747 ms | 181.7 | 327 ms |
+| 100 | 96.1 / 98.5 | 1.4 s / 1.32 s | 194.4 | 599 ms |
+
+Before figures are two runs per level (shown as run 1 / run 2). After figures are one run per level. Run-to-run noise was about 3%. That is roughly 2.6x the throughput and 3x lower p95 at 20 users, and about 2x the throughput with p95 falling from 1.4 s to 0.6 s at 100 users.
+
+**What this does and does not prove.** The scorer was shown to be the bottleneck by the 0-versus-100 history isolation test plus the before/after load gain. It was not shown with a profiler flame graph.
+
+### 2. A dedup race on concurrent identical requests
+
+**How it was found.** Reading `processTransaction` in `src/services/fraudService.js`: the duplicate check (`resolveExistingDeviceEvent` and a `Transaction.findOne` on the SHA-256 fingerprint) runs **before** the Gemini call, but `Transaction.create` runs **after** it. Sequential retries were safe. Concurrent identical requests could all pass the check before any of them wrote, and each would call Gemini.
+
+**Reproduced.** `scripts/bench-dedup.js` fires 20 concurrent identical requests with counters on the mocked Gemini:
+
+| | Transactions created | Reported duplicate | Errors | Gemini calls |
+|---|---:|---:|---:|---:|
+| Before | 1 | 19 | 0 | **18** |
+| After (3 runs) | 1 | 19 | 0 | **1** |
+
+The data was never corrupted, since the fingerprint check still caught the duplicates. The bug was 17 wasted LLM calls per burst.
+
+**Fix.** A single-flight `Map` keyed by fingerprint wraps `processTransaction` (the original is now `processTransactionOnce`). Concurrent identical requests share one in-flight promise.
+
+**Known limit.** The map is per process. Running several server instances would need a database or Redis lock to get the same guarantee.
+
+### 3. Retries are cheap by design
+
+A 1,000-event replay (`scripts/bench-dedup.js`, part 1) mixed new events with retries of earlier ones. About 28% of events were retries (270 to 290 per run across runs, random mix).
+
+- Every retry returned `duplicate: true` with **no Gemini call**. Gemini calls equalled the number of unique events (for example 710 before the fix and 719, 730 and 722 across three runs after).
+- Latency with Gemini mocked, so database work only: duplicate path p95 about 14 ms, new events about 50 to 58 ms.
+
+The retry share was set by the mix I chose, so read these as raw counts, not as a "percent saved" figure.
+
+Load test on the duplicate-retry path (fingerprint dedup), 0% errors:
+
+| Virtual users | Requests/s | p95 |
+|---:|---:|---:|
+| 20 | 431 | 56 ms |
+| 50 | 479 | 115 ms |
+| 100 | 486 | 234 ms |
+
+This path is faster because it skips scoring and Gemini on purpose. It is not an optimisation of the scoring work.
+
+### 4. Other checks
+
+- **Login rate limiter.** 11 rapid attempts to `/api/family/login`: attempts 1 to 10 returned HTTP 400 (wrong credentials) and attempt 11 returned HTTP 429. The limit is 10 per 15 minutes per IP.
+- **Existing tests.** All five backend suites (fraud engine, password reset, fraud service, device pairing race, device SMS endpoint) pass unchanged after both code changes.
+- **Fraud engine on a labeled set.** 51 hand-built cases (13 fraud, 38 legitimate): precision 100%, recall 100%, 0 false positives. These are my own cases, written against my own engine, so treat this as a regression check and not as an accuracy claim.
+- **Indexes.** `transactions` already has `elderId_1_transactionTime_-1` and `fingerprint_1`, so no index change was needed.
+
+### Honest limits
+
+- Local, single-machine numbers. They are conservative and are not production capacity.
+- Gemini was mocked, so latencies exclude real Gemini time.
+- Single-flight dedup is per process only.
+- The scoring bottleneck was found by controlled isolation and before/after load, not by a profiler flame graph.
+- Nothing here was measured on the deployed Render or Vercel services.
+
+### Reproduce it
+
+Run from the repo root. On PowerShell, set variables with `$env:NAME="value"` instead of `export`.
+
+**Dedup race and 1,000-event replay**
+
+```bash
+export BENCH_MONGO="mongodb://localhost:27017/suraksha_bench"
+node backend/scripts/bench-dedup.js
+```
+
+**Scoring microbenchmark** (`N` is the call count, `HIST` is the history size)
+
+```bash
+N=10000 HIST=0   node backend/scripts/bench-scoring2.js
+N=10000 HIST=100 node backend/scripts/bench-scoring2.js
+```
+
+**Load test** (needs [k6](https://k6.io) and a local MongoDB, never Atlas)
+
+```bash
+cd backend
+export MONGO_URI="mongodb://localhost:27017/suraksha_load"
+export JWT_SECRET="any-local-secret"
+export PORT=5055
+
+node scripts/seed-load.js    # creates one elder and one family, writes scripts/load-seed.json
+node -r ./scripts/mock-gemini-preload.js src/index.js    # start the server with Gemini stubbed
+```
+
+Then, in a second terminal:
+
+```bash
+k6 run -e MODE=new -e VUS=20 scripts/load.js    # new transactions
+k6 run -e MODE=dup -e VUS=20 scripts/load.js    # duplicate-retry path
+```
+
+`scripts/load-seed.json` contains a test token and is gitignored. Do not commit it.
 
 ---
 
@@ -128,7 +284,7 @@ suraksha-digi/
 
 | Folder | Details |
 |---|---|
-| [`backend/`](./backend) | API routes, models, services, tests. See its [README](./backend/README.md). |
+| [`backend/`](./backend) | API routes, models, services, tests, benchmark scripts. See its [README](./backend/README.md). |
 | [`frontend/`](./frontend) | Pages, auth context, Axios client. See its [README](./frontend/README.md). |
 | [`android/`](./android) | Receiver, queue, upload job, Keystore storage. See its [README](./android/README.md). |
 
@@ -146,6 +302,7 @@ suraksha-digi/
 | Frontend | React 19, React Router 7, Vite 8, Axios, Context API |
 | Mobile | Native Android (Java), BroadcastReceiver, JobScheduler, SQLite, Android Keystore |
 | Security | JWT, bcryptjs, Helmet, express-rate-limit |
+| Load testing | k6 (local only) |
 | Hosting | Render (API), Vercel (dashboard) |
 
 ---
@@ -199,7 +356,7 @@ cd backend
 npm test
 ```
 
-Runs the fraud engine, auth flow, fraud service, device pairing and device SMS endpoint suites.
+Runs the fraud engine, auth flow, fraud service, device pairing and device SMS endpoint suites. The benchmark and load scripts in `backend/scripts/` are separate from `npm test`. See [Reproduce it](#reproduce-it).
 
 ---
 
@@ -226,6 +383,8 @@ This is a portfolio project and it is built to show engineering judgement, not t
 - One Android device per elder at a time.
 - It has not been through Play Store review, a security audit, or testing across many device manufacturers. On some OEM skins (for example MIUI) battery restrictions must be relaxed manually or SMS delivery is blocked even with a correct manifest.
 - The free Render instance sleeps when idle, so the first request after a quiet period can take around a minute.
+- Request dedup (single-flight) is per process. Running multiple server instances would need a shared database or Redis lock.
+- Performance numbers are local, single-machine and Gemini-mocked. They have not been measured on the deployed services.
 
 ---
 
