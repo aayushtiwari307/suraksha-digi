@@ -1,11 +1,9 @@
 const { normalizeRecipient } = require('./smsParser');
 
-const getISTHour = (date) => Number(new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata',
-  hour: '2-digit',
-  hour12: false,
-  hourCycle: 'h23',
-}).format(date));
+// IST is a fixed UTC+5:30 with no DST, so the hour is plain arithmetic.
+// Constructing an Intl.DateTimeFormat per call meant ~100 constructions per scored transaction.
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const getISTHour = (date) => new Date(date.getTime() + IST_OFFSET_MS).getUTCHours();
 
 // 'otp to verify'/'otp required to verify' were deliberately removed here.
 // That exact phrasing ("<code> is your OTP to verify <X>") is how legitimate

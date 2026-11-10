@@ -103,7 +103,7 @@ const resolveExistingDeviceEvent = async ({ deviceId, eventId, elder = null }) =
   return { transaction: existingEvent, alert, duplicate: true };
 };
 
-const processTransaction = async ({
+const processTransactionOnce = async ({
   elderId,
   rawMessage,
   amount,
@@ -251,9 +251,26 @@ const processTransaction = async ({
   return { transaction, alert, duplicate: false };
 };
 
+// Single-flight: concurrent identical requests share one in-flight run, so
+// only one of them reaches Gemini. Per-process only.
+const inflight = new Map();
+
+const processTransaction = async (args) => {
+  const fingerprint = buildFingerprint(args);
+  const running = inflight.get(fingerprint);
+  if (running) {
+    const result = await running;
+    return { ...result, duplicate: true };
+  }
+  const promise = processTransactionOnce(args).finally(() => inflight.delete(fingerprint));
+  inflight.set(fingerprint, promise);
+  return promise;
+};
+
 module.exports = {
   processTransaction,
   resolveExistingDeviceEvent,
   buildFingerprint,
   fallbackExplanation,
 };
+
