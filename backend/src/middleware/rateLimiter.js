@@ -9,7 +9,7 @@ const rateLimit = require('express-rate-limit');
 // 10 requests / 15 minutes / IP is generous enough that a real user
 // mistyping a password a few times, or a slow/retried connection,
 // never gets blocked, while cutting an automated attempt down from
-// thousands of tries to a handful per window.
+// thousands of tries to a handful.
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
@@ -26,4 +26,14 @@ const devicePairLimiter = rateLimit({
   message: { success: false, message: 'Too many pairing attempts. Please try again later.' }
 });
 
-module.exports = { authLimiter, devicePairLimiter };
+// General SMS classification may invoke a paid external model. Keep this
+// endpoint separately limited rather than rate-limiting the API globally.
+const messageAnalysisLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many message-analysis requests. Please try again later.' }
+});
+
+module.exports = { authLimiter, devicePairLimiter, messageAnalysisLimiter };
