@@ -12,6 +12,7 @@ const alertRoutes = require('./routes/alertRoutes');
 const aiRoutes = require('./routes/aiRoutes');
 const medicationRoutes = require('./routes/medicationRoutes');
 const transactionRoutes = require('./routes/transactionRoutes');
+const messageAnalysisRoutes = require('./routes/messageAnalysisRoutes');
 const { startMissedMedicationJob } = require('./jobs/missedMedicationJob');
 const deviceRoutes = require('./routes/deviceRoutes');
 const authRoutes = require('./routes/authRoutes');
@@ -46,6 +47,7 @@ app.use('/api/alerts', alertRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/medications', medicationRoutes);
 app.use('/api/transactions', transactionRoutes);
+app.use('/api/messages', messageAnalysisRoutes);
 app.use('/api/devices', deviceRoutes);
 
 app.get('/', (req, res) => {

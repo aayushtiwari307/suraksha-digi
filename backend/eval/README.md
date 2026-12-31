@@ -1,8 +1,8 @@
 # SMS evaluation data
 
-This directory contains non-sensitive synthetic development examples for the SurakshaDigi message evaluator.
+This directory contains non-sensitive synthetic development examples for SurakshaDigi.
 
-## Run the offline baseline
+## Phase 2: transaction-pipeline baseline
 
 From `backend/`:
 
@@ -10,9 +10,19 @@ From `backend/`:
 node scripts/evaluate-messages.js --file eval/synthetic-dev.jsonl
 ```
 
-The offline baseline uses the current deterministic transaction pipeline. It intentionally returns `UNKNOWN` for non-transaction messages because the separate scam classifier has not been implemented yet.
+This preserves the original transaction-focused baseline for comparison. It is expected to return `UNKNOWN` for most non-transaction messages because the transaction pipeline is not the general scam detector.
 
-## Optional Gemini development comparison
+## Phase 3: deterministic general-message rules
+
+From `backend/`:
+
+```powershell
+node scripts/evaluate-general-scam.js --file eval/synthetic-dev.jsonl
+```
+
+This evaluates the Phase 3 rule engine only. It does not call Gemini. It accepts synthetic `dev` rows only and prints message IDs rather than message text for misses.
+
+## Gemini development comparison (Phase 2 evaluator only)
 
 Set `GEMINI_API_KEY` in your local backend `.env`, then run:
 
@@ -20,7 +30,7 @@ Set `GEMINI_API_KEY` in your local backend `.env`, then run:
 node scripts/evaluate-messages.js --file eval/synthetic-dev.jsonl --gemini
 ```
 
-The evaluator refuses any dataset containing `split: "test"` or `source: "real"`. OTP-category messages are evaluated locally and are never sent to Gemini. Any OTP values in other messages are redacted before the request.
+The evaluator refuses any dataset containing `split: "test"` or `source: "real"`. OTP-category messages are evaluated locally and are never sent to Gemini. OTP values in other messages are redacted before the request.
 
 ## Private real-message dataset
 
@@ -37,6 +47,6 @@ Use one JSON object per line with these fields:
 - `source`: `real` or `synthetic`
 - `split`: `dev` or `test`
 
-Keep the held-out `test` split separate. Do not use it for prompt tuning or development comparisons. The evaluator prints only IDs for missed examples from private data.
+Keep the held-out `test` split separate. Do not use it for prompt tuning or development comparisons. Evaluators print only IDs for misses from private data.
 
-Synthetic labels are illustrative and should be reviewed before they are used as acceptance criteria. This dataset is a starting benchmark, not evidence of real-world accuracy.
+Synthetic labels are illustrative and should be reviewed before they are used as acceptance criteria. The dataset is a starting benchmark, not evidence of real-world accuracy.
