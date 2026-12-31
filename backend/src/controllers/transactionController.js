@@ -1,14 +1,17 @@
 const Transaction = require('../models/Transaction');
 const Alert = require('../models/Alert');
-const { parseBankSms } = require('../utils/smsParser');
+const { parseBankSms, redactOtpCodes } = require('../utils/smsParser');
+const { getTransactionStatus } = require('../utils/messageStatus');
 const { getISTDateString } = require('../utils/istTime');
 const { parseTransactionSmsWithGemini } = require('../config/gemini');
 const { processTransaction, resolveExistingDeviceEvent } = require('../services/fraudService');
 const { isValidObjectId, validateSmsIngestion } = require('../utils/validators');
 
 const parseFallbackDateTime = (dateString, timeString, fallbackDate = new Date()) => {
-  if (!timeString) return null;
-  const timeMatch = timeString.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  if (!timeString && !dateString) return null;
+  const receipt = fallbackDate instanceof Date && !Number.isNaN(fallbackDate.getTime()) ? fallbackDate : new Date();
+  const effectiveTime = timeString || receipt.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+  const timeMatch = effectiveTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
   if (!timeMatch) return null;
 
   let hour = Number(timeMatch[1]);
@@ -38,9 +41,27 @@ const parseFallbackDateTime = (dateString, timeString, fallbackDate = new Date()
     datePart = candidate;
   }
 
-  const date = datePart || getISTDateString(fallbackDate);
+  const date = datePart || getISTDateString(new Date(receipt.getTime() + (5 * 60 + 30) * 60 * 1000));
   const result = new Date(`${date}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+05:30`);
   return Number.isNaN(result.getTime()) ? null : result;
+};
+
+const notRecordedResult = (status, message) => ({
+  recorded: false,
+  status,
+  verdict: 'UNKNOWN',
+  message,
+  duplicate: false,
+  parser: 'status-check',
+  transaction: null,
+  alert: null,
+});
+
+const getTransactionVerdict = (transaction) => {
+  if (transaction?.riskLevel === 'high') return 'HIGH_RISK';
+  if (transaction?.riskLevel === 'medium') return 'SUSPICIOUS';
+  if (transaction?.riskLevel === 'low') return 'NO_WARNING_SIGNS';
+  return 'UNKNOWN';
 };
 
 const processIncomingSms = async ({ elderId, rawMessage, source = 'simulation', deviceId = null, eventId = null, receivedAt = new Date(), sender = '' }) => {
@@ -61,42 +82,53 @@ const processIncomingSms = async ({ elderId, rawMessage, source = 'simulation', 
   // Keep exactly one implementation — do not re-inline this logic here.
   if (deviceId && eventId) {
     const existingEvent = await resolveExistingDeviceEvent({ deviceId, eventId });
-    if (existingEvent) return { ...existingEvent, parser: 'dedup-event' };
+    if (existingEvent) return { ...existingEvent, parser: 'dedup-event', recorded: true, status: 'COMPLETED', verdict: getTransactionVerdict(existingEvent.transaction), message: 'This transaction was already processed.' };
   }
 
-  let parsed = parseBankSms(rawMessage);
+  const status = getTransactionStatus(rawMessage);
+  if (status !== 'COMPLETED') {
+    return notRecordedResult(
+      status,
+      status === 'UNKNOWN'
+        ? 'A transaction-like action was mentioned, but there is not enough evidence to confirm that money moved. Nothing was recorded.'
+        : 'Not recorded as a completed transaction. This message has not been checked for scams yet.'
+    );
+  }
+
+  let parsed = parseBankSms(rawMessage, receivedAt);
   let parser = 'regex';
 
-  if (parsed.success && parsed.data.transactionTimeSource === 'receivedAt') {
-    parsed.data.transactionTime = new Date(receivedAt);
+  // Recipient extraction is optional. A missing recipient must not trigger
+  // Gemini or prevent an otherwise well-formed debit/credit from recording.
+  const regexNeedsFallback = !parsed.success || parsed.data.transactionType === 'unknown';
+
+  if (regexNeedsFallback) {
+    const fallback = await parseTransactionSmsWithGemini(redactOtpCodes(rawMessage));
+    if (fallback) {
+      const fallbackDateTime = parseFallbackDateTime(fallback.date, fallback.time, receivedAt);
+      const regexData = parsed.success ? parsed.data : {};
+      parsed = {
+        success: true,
+        data: {
+          ...regexData,
+          rawMessage: redactOtpCodes(rawMessage.trim()),
+          amount: fallback.amount || regexData.amount,
+          recipient: fallback.recipient || regexData.recipient || 'Unknown recipient',
+          transactionType: fallback.transactionType || regexData.transactionType || 'unknown',
+          transactionTime: fallbackDateTime || regexData.transactionTime || new Date(receivedAt),
+          transactionTimeSource: fallbackDateTime ? 'gemini' : (regexData.transactionTimeSource || 'receivedAt'),
+          reference: fallback.reference || regexData.reference || null,
+        },
+      };
+      parser = 'gemini-fallback';
+    }
   }
 
-  const regexNeedsFallback = parsed.success &&
-    (parsed.data.recipient === 'Unknown recipient' || parsed.data.transactionType === 'unknown');
-
-  if (!parsed.success || regexNeedsFallback) {
-    const fallback = await parseTransactionSmsWithGemini(rawMessage);
-    if (!fallback) {
-      const error = new Error('Could not confidently understand this SMS. Try a clearer bank transaction message.');
-      error.statusCode = 422;
-      error.code = 'SMS_PARSE_FAILED';
-      throw error;
-    }
-
-    const fallbackDateTime = parseFallbackDateTime(fallback.date, fallback.time, receivedAt);
-    parsed = {
-      success: true,
-      data: {
-        rawMessage: rawMessage.trim(),
-        amount: fallback.amount,
-        recipient: fallback.recipient || (parsed.success ? parsed.data.recipient : 'Unknown recipient'),
-        transactionType: fallback.transactionType || (parsed.success ? parsed.data.transactionType : 'unknown'),
-        transactionTime: fallbackDateTime || (parsed.success ? parsed.data.transactionTime : new Date(receivedAt)),
-        transactionTimeSource: fallbackDateTime ? 'gemini' : (parsed.success ? parsed.data.transactionTimeSource : 'receivedAt'),
-        reference: fallback.reference || null,
-      },
-    };
-    parser = 'gemini-fallback';
+  if (!parsed.success || !parsed.data.amount) {
+    return notRecordedResult(
+      'UNKNOWN',
+      'The message looks like a completed transaction, but its amount could not be extracted. Nothing was recorded.'
+    );
   }
 
   return processTransaction({
@@ -106,7 +138,14 @@ const processIncomingSms = async ({ elderId, rawMessage, source = 'simulation', 
     deviceId,
     eventId,
     sender,
-  }).then((result) => ({ ...result, parser }));
+  }).then((result) => ({
+    ...result,
+    parser,
+    recorded: true,
+    status: 'COMPLETED',
+    verdict: getTransactionVerdict(result.transaction),
+    message: result.duplicate ? 'This transaction was already processed.' : 'SMS processed successfully.',
+  }));
 };
 
 const ingestSms = async (req, res) => {
@@ -123,9 +162,13 @@ const ingestSms = async (req, res) => {
       receivedAt: new Date(),
     });
 
-    return res.status(result.duplicate ? 200 : 201).json({
+    const statusCode = result.recorded === false || result.duplicate ? 200 : 201;
+    return res.status(statusCode).json({
       success: true,
-      message: result.duplicate ? 'This transaction was already processed' : 'SMS processed successfully',
+      recorded: result.recorded,
+      status: result.status,
+      verdict: result.verdict,
+      message: result.message,
       duplicate: result.duplicate,
       parser: result.parser,
       transaction: result.transaction,

@@ -36,9 +36,10 @@ public class SmsReceiver extends BroadcastReceiver {
             if (!SmsFilter.looksLikeTransactionSms(context, sender, raw)) return;
 
             long stableReceivedAt = receivedAt > 0 ? receivedAt : System.currentTimeMillis();
-            String eventId = deterministicEventId(sender, raw, stableReceivedAt);
+            String sanitizedMessage = SmsFilter.redactOtpCodes(raw);
+            String eventId = deterministicEventId(sender, sanitizedMessage, stableReceivedAt);
             QueueDb db = new QueueDb(context);
-            db.enqueue(eventId, sender, raw, stableReceivedAt);
+            db.enqueue(eventId, sender, sanitizedMessage, stableReceivedAt);
             db.close();
             UploadJobService.schedule(context);
         }

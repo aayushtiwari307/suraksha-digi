@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { extractRecipient, parseBankSms } = require('../src/utils/smsParser');
+const { extractRecipient, parseBankSms, extractAmount, extractDate, redactOtpCodes } = require('../src/utils/smsParser');
 
 const results = [];
 const check = (name, message, assertion) => {
@@ -76,6 +76,42 @@ const pipelineResult = parseBankSms(
 const pipelinePassed = pipelineResult.success && !/reverse this debit/i.test(pipelineResult.data.recipient);
 results.push({ name: 'Full parseBankSms pipeline: garbage no longer reaches the final recipient field', passed: pipelinePassed });
 console.log(`${pipelinePassed ? 'PASS' : 'FAIL'} | got=${JSON.stringify(pipelineResult.data?.recipient)} | Full parseBankSms pipeline check`);
+
+
+const parserChecks = [
+  ['date format 30-Dec-26', extractDate('on 30-Dec-26') === '2026-12-30'],
+  ['date format 30-Dec-2026', extractDate('on 30-Dec-2026') === '2026-12-30'],
+  ['date format 30Dec26', extractDate('on 30Dec26') === '2026-12-30'],
+  ['date format 30 Dec 2026', extractDate('on 30 Dec 2026') === '2026-12-30'],
+  ['balance amount is skipped in favour of debit amount', extractAmount('debited with INR 500.00. Avl Bal: INR 12,450.00') === 500],
+  ['balance-only amount is not treated as transaction amount', extractAmount('Avl Bal: INR 12,450.00') === null],
+  ['refno ends the extracted recipient name', extractRecipient('A/C X1234 debited by 500.0 trf to RAMESH KUMAR Refno 123456789012') === 'RAMESH KUMAR'],
+  ['OTP code is redacted from text', !redactOtpCodes('Your OTP is 123456').includes('123456')],
+  ['OTP code label is redacted from text', !redactOtpCodes('Your OTP code is 123456').includes('123456')],
+  ['OTP in a longer transaction sentence is redacted but amount remains', redactOtpCodes('OTP for transaction of Rs.500 is 123456').includes('Rs.500') && !redactOtpCodes('OTP for transaction of Rs.500 is 123456').includes('123456')],
+];
+
+for (const [name, passed] of parserChecks) {
+  results.push({ name, passed });
+  console.log(`${passed ? 'PASS' : 'FAIL'} | ${name}`);
+}
+
+const receipt = new Date('2026-12-30T10:12:00+05:30');
+const dateOnlyResult = parseBankSms('Acct XX1234 debited with INR 500.00 on 30-Dec-26 via UPI.', receipt);
+const dateOnlyPass = dateOnlyResult.success && dateOnlyResult.data.transactionTime.toISOString() === '2026-12-30T04:42:00.000Z';
+results.push({ name: 'date without time uses receipt clock in IST', passed: dateOnlyPass });
+console.log(`${dateOnlyPass ? 'PASS' : 'FAIL'} | date without time uses receipt clock in IST`);
+
+const receiptBoundary = new Date('2026-12-30T23:45:00+05:30');
+const boundaryResult = parseBankSms('Acct XX1234 debited INR 500 via UPI.', receiptBoundary);
+const boundaryPass = boundaryResult.success && boundaryResult.data.transactionTime.toISOString() === '2026-12-30T18:15:00.000Z';
+results.push({ name: 'message without date uses receivedAt date in IST near midnight', passed: boundaryPass });
+console.log(`${boundaryPass ? 'PASS' : 'FAIL'} | message without date uses receivedAt date in IST near midnight`);
+
+const otpResult = parseBankSms('Acct XX1234 debited INR 500 via UPI. Your OTP is 123456.', receipt);
+const storedOtpMasked = otpResult.success && !otpResult.data.rawMessage.includes('123456');
+results.push({ name: 'stored transaction SMS masks OTP code', passed: storedOtpMasked });
+console.log(`${storedOtpMasked ? 'PASS' : 'FAIL'} | stored transaction SMS masks OTP code`);
 
 const passed = results.filter((r) => r.passed).length;
 console.log(`\n=== SMS PARSER (RECIPIENT EXTRACTION) SUMMARY ===`);

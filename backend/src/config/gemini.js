@@ -1,11 +1,14 @@
 const axios = require('axios');
 
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
 const callGemini = async (prompt) => {
+  if (!process.env.GEMINI_API_KEY) return null;
+
   try {
     const response = await axios.post(
-      `${GEMINI_URL}?key=${process.env.GEMINI_API_KEY}`,
+      GEMINI_URL,
       {
         contents: [
           {
@@ -16,7 +19,11 @@ const callGemini = async (prompt) => {
         ]
       },
       {
-        headers: { 'Content-Type': 'application/json' }
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': process.env.GEMINI_API_KEY,
+        },
+        timeout: 8000,
       }
     );
 
@@ -78,7 +85,7 @@ const parseFraudAnalysisText = (text) => {
 
 const parseTransactionSmsWithGemini = async (rawMessage) => {
   const prompt = `Extract transaction information from this bank SMS. Respond with ONLY JSON:
-{\"amount\":number,\"recipient\":string,\"transactionType\":\"debit|credit|transfer|unknown\",\"time\":\"HH:MM or null\",\"date\":\"DD/MM/YYYY or null\"}
+{\"amount\":number,\"recipient\":string|null,\"transactionType\":\"debit|credit|transfer|unknown\",\"time\":\"HH:MM or null\",\"date\":\"DD/MM/YYYY or null\"}
 Do not invent missing values. Use null when a value is not present.
 SMS: ${rawMessage}`;
 
@@ -89,11 +96,13 @@ SMS: ${rawMessage}`;
   try {
     const parsed = JSON.parse(match[0]);
     if (typeof parsed.amount !== 'number' || !Number.isFinite(parsed.amount) || parsed.amount <= 0) return null;
-    if (typeof parsed.recipient !== 'string' || parsed.recipient.trim().length === 0) return null;
+    const recipient = typeof parsed.recipient === 'string' && parsed.recipient.trim()
+      ? parsed.recipient.trim()
+      : 'Unknown recipient';
     if (!['debit', 'credit', 'transfer', 'unknown'].includes(parsed.transactionType)) return null;
     return {
       amount: parsed.amount,
-      recipient: parsed.recipient.trim(),
+      recipient,
       transactionType: parsed.transactionType,
       time: typeof parsed.time === 'string' ? parsed.time : null,
       date: typeof parsed.date === 'string' ? parsed.date : null,

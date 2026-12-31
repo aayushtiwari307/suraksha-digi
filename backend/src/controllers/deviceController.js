@@ -147,9 +147,13 @@ const ingestDeviceSms = async (req, res) => {
       sender,
     });
 
-    return res.status(result.duplicate ? 200 : 201).json({
+    const statusCode = result.recorded === false || result.duplicate ? 200 : 201;
+    return res.status(statusCode).json({
       success: true,
-      message: result.duplicate ? 'This SMS event was already processed' : 'SMS event processed successfully',
+      recorded: result.recorded,
+      status: result.status,
+      verdict: result.verdict,
+      message: result.message,
       duplicate: result.duplicate,
       parser: result.parser,
       transaction: result.transaction,
