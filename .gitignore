@@ -6,3 +6,6 @@ node_modules/
 
 backend/scripts/load-seed.json
 *.bak
+
+# Private, consented SMS evaluation data must never be committed.
+backend/eval/private/
