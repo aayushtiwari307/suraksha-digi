@@ -9,17 +9,31 @@ const normalizeRecipient = (value) => {
 };
 
 const extractAmount = (message) => {
-  const patterns = [
-    /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /(?:debited|credited|spent|paid|transferred)\D{0,25}(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/i,
-  ];
+  const isBalanceOrLimitAmount = (index) => {
+    const prefix = message.slice(Math.max(0, index - 40), index);
+    return /\b(?:avl|available|current|closing|ledger)\s*(?:bal(?:ance)?)\b|\b(?:balance|limit)\b/i.test(prefix);
+  };
 
-  for (const pattern of patterns) {
-    const match = message.match(pattern);
-    if (match) {
-      const amount = Number(match[1].replace(/,/g, ''));
-      if (Number.isFinite(amount) && amount > 0) return amount;
-    }
+  const parseAmount = (value) => {
+    const amount = Number(value.replace(/,/g, ''));
+    return Number.isFinite(amount) && amount > 0 ? amount : null;
+  };
+
+  const currencyPattern = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/gi;
+  for (const match of message.matchAll(currencyPattern)) {
+    if (isBalanceOrLimitAmount(match.index)) continue;
+    const amount = parseAmount(match[1]);
+    if (amount) return amount;
+  }
+
+  // Some bank SMS formats omit the currency marker: "debited by 500.0".
+  // Keep this fallback tightly attached to the transaction verb so it does
+  // not mistake account numbers or dates later in the message for amounts.
+  const verbPattern = /\b(?:debited|credited|spent|paid|transferred|withdrawn)\b\s*(?:by|with|of)?\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/gi;
+  for (const match of message.matchAll(verbPattern)) {
+    if (isBalanceOrLimitAmount(match.index)) continue;
+    const amount = parseAmount(match[1]);
+    if (amount) return amount;
   }
 
   return null;
@@ -158,10 +172,10 @@ const extractRecipient = (message) => {
   // and a genuine transfer target, in either order), so every occurrence
   // is checked in turn rather than only the first.
   const patterns = [
-    new RegExp(`\\bto\\s+(.+?)(?=\\s+(?:at|on)\\s+(?:\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})|\\s+(?:via|through|for|using|towards|ref|txn|transaction)\\b|${SENTENCE_END}|$)`, 'gi'),
+    new RegExp(`\\bto\\s+(.+?)(?=\\s+(?:at|on)\\s+(?:\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})|\\s+(?:via|through|for|using|towards|refno|ref\\s*no|ref|txn|transaction)\\b|${SENTENCE_END}|$)`, 'gi'),
     new RegExp(`(?:beneficiary|payee|merchant)\\s*[:=-]\\s*(.+?)(?=${SENTENCE_END}|$)`, 'gi'),
     new RegExp(`\\btowards\\s+(.+?)(?=\\s+(?:at|on)\\s+(?:\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})|${SENTENCE_END}|$)`, 'gi'),
-    new RegExp(`\\bfrom\\s+(.+?)(?=\\s+(?:at|on)\\s+(?:\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})|\\s+(?:via|through|for|using|towards|ref|txn|transaction)\\b|${SENTENCE_END}|$)`, 'gi'),
+    new RegExp(`\\bfrom\\s+(.+?)(?=\\s+(?:at|on)\\s+(?:\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})|\\s+(?:via|through|for|using|towards|refno|ref\\s*no|ref|txn|transaction)\\b|${SENTENCE_END}|$)`, 'gi'),
   ];
 
   for (const pattern of patterns) {
@@ -201,15 +215,32 @@ const extractTime = (message) => {
 };
 
 const extractDate = (message) => {
-  const slash = message.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
-  if (!slash) return null;
+  const numeric = message.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+  let day;
+  let month;
+  let year;
 
-  let day = Number(slash[1]);
-  let month = Number(slash[2]);
-  let year = Number(slash[3]);
+  if (numeric) {
+    day = Number(numeric[1]);
+    month = Number(numeric[2]);
+    year = Number(numeric[3]);
+  } else {
+    // Handles 30-Dec-26, 30-Dec-2026, 30Dec26 and 30 Dec 2026.
+    const named = message.match(/\b(\d{1,2})[- ]?([A-Za-z]{3,9})[- ]?(\d{2,4})\b/);
+    if (!named) return null;
+
+    const months = {
+      jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+      jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+    };
+    day = Number(named[1]);
+    month = months[named[2].slice(0, 3).toLowerCase()];
+    year = Number(named[3]);
+  }
+
   if (year < 100) year += 2000;
+  if (!month || month < 1 || month > 12 || day < 1 || day > 31) return null;
 
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const candidate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   const check = new Date(`${candidate}T00:00:00Z`);
   if (
@@ -221,20 +252,29 @@ const extractDate = (message) => {
   return candidate;
 };
 
-const toActualDate = (dateString, timeString) => {
-  const date = dateString || getISTDateString();
-  const time = timeString || new Date().toLocaleTimeString('en-GB', {
+const toActualDate = (dateString, timeString, receivedAt = new Date()) => {
+  const receipt = receivedAt instanceof Date && !Number.isNaN(receivedAt.getTime())
+    ? receivedAt
+    : new Date();
+  const date = dateString || getISTDateString(new Date(receipt.getTime() + (5 * 60 + 30) * 60 * 1000));
+  const receiptTime = receipt.toLocaleTimeString('en-GB', {
     timeZone: 'Asia/Kolkata',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   });
+  const time = timeString || receiptTime;
   const iso = `${date}T${time}:00+05:30`;
   const result = new Date(iso);
-  return Number.isNaN(result.getTime()) ? new Date() : result;
+  return Number.isNaN(result.getTime()) ? receipt : result;
 };
 
-const parseBankSms = (rawMessage) => {
+const redactOtpCodes = (message) => String(message || '')
+  .replace(/(\b(?:otp|one[- ]time password|verification code)\b(?:[^.!?\n]|\.\d){0,100}\b(?:is|:|=)\s*)\d{4,8}\b/gi, '$1[REDACTED]')
+  .replace(/(\b(?:otp|one[- ]time password|verification code)\b(?:\s+code)?\s*(?:is\s*)?[:=-]?\s*)\d{4,8}\b/gi, '$1[REDACTED]')
+  .replace(/\b(\d{4,8})\b(?=\s+(?:is your|is the|is an)\s+(?:otp|one[- ]time password|verification code)\b)/gi, '[REDACTED]');
+
+const parseBankSms = (rawMessage, receivedAt = new Date()) => {
   if (typeof rawMessage !== 'string' || rawMessage.trim().length === 0) {
     return { success: false, reason: 'SMS message is empty' };
   }
@@ -254,11 +294,11 @@ const parseBankSms = (rawMessage) => {
   return {
     success: true,
     data: {
-      rawMessage: message,
+      rawMessage: redactOtpCodes(message),
       amount,
       recipient,
       transactionType,
-      transactionTime: toActualDate(date, time),
+      transactionTime: toActualDate(date, time, receivedAt),
       transactionTimeSource: date || time ? 'sms' : 'receivedAt',
       reference,
     },
@@ -274,4 +314,5 @@ module.exports = {
   extractReference,
   extractTime,
   extractDate,
+  redactOtpCodes,
 };

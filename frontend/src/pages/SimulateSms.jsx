@@ -9,7 +9,7 @@ const SAMPLE_SMS = 'Dear Customer, Rs. 15,000 debited from your account to ABC S
 const riskStyle = {
   high: { bg: '#fef2f2', color: '#dc2626', border: '#fca5a5' },
   medium: { bg: '#fffbeb', color: '#d97706', border: '#fcd34d' },
-  low: { bg: '#f0fdf4', color: '#16a34a', border: '#86efac' },
+  low: { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
 };
 
 function SimulateSms() {
@@ -59,8 +59,10 @@ function SimulateSms() {
         rawMessage: rawMessage.trim(),
       });
       setResult(res.data);
-      setRawMessage('');
-      fetchHistory(selectedElderId);
+      if (res.data.recorded !== false) {
+        setRawMessage('');
+        fetchHistory(selectedElderId);
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to process SMS');
     } finally {
@@ -121,16 +123,30 @@ function SimulateSms() {
           </button>
         </form>
 
-        {result && (
+        {result && result.recorded === false && (
+          <div style={s.card}>
+            <p style={s.kicker}>Analysis result</p>
+            <h2 style={s.resultTitle}>Not sure</h2>
+            <p style={{ ...s.explanation, marginTop: '10px' }}>{result.message || 'This message was not recorded as a completed transaction.'}</p>
+            <p style={{ ...s.hint, marginTop: '10px' }}>No transaction was saved. This message has not yet been checked for scams.</p>
+          </div>
+        )}
+
+        {result && result.recorded !== false && (
           <div style={s.card}>
             <div style={s.resultHeader}>
               <div>
                 <p style={s.kicker}>Analysis result</p>
                 <h2 style={s.resultTitle}>{result.duplicate ? 'Already processed' : 'Transaction processed'}</h2>
               </div>
-              <span style={{ ...s.riskPill, background: style.bg, color: style.color, borderColor: style.border }}>
-                {(risk || 'unknown').toUpperCase()} · {analysis?.riskScore ?? '—'}/100
-              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '5px' }}>
+                <span style={{ ...s.riskPill, background: style.bg, color: style.color, borderColor: style.border }}>
+                  {risk === 'low' ? 'NO UNUSUAL ACTIVITY' : (risk || 'UNKNOWN').toUpperCase()} · {analysis?.riskScore ?? '—'}/100
+                </span>
+                {['low', 'partial'].includes(analysis?.signals?.confidenceTier) && (
+                  <span style={s.hint}>Based on limited transaction history</span>
+                )}
+              </div>
             </div>
 
             <div style={s.grid}>
@@ -145,8 +161,11 @@ function SimulateSms() {
             </div>
 
             <div style={s.explanationBox}>
-              <p style={s.metaLabel}>AI explanation</p>
+              <p style={s.metaLabel}>Analysis explanation</p>
               <p style={s.explanation}>{analysis?.aiReason || 'No explanation available.'}</p>
+              {risk === 'low' && (
+                <p style={{ ...s.hint, marginTop: '8px' }}>This checks spending patterns, not whether the message is genuine.</p>
+              )}
             </div>
 
             {result.alert && (
