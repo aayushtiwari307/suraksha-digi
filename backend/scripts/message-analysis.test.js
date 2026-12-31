@@ -22,6 +22,21 @@ assert.strictEqual(datasetPassed, rows.length, 'General-message rules must match
 assert.strictEqual(classifyMessage('Do not share your screen or provide remote access to anyone.').verdict, VERDICTS.NO_WARNING_SIGNS);
 assert.strictEqual(classifyMessage('We will never ask you to share your OTP, but you must share your OTP now to avoid suspension.').verdict, VERDICTS.HIGH_RISK);
 console.log('PASS | remote-access disclaimer is not flagged, but a real demand after a contrastive pivot is flagged');
+// URL shorteners and newer generic TLDs must reach the suspicious-link rules.
+// Otherwise an OTP message with a short link could be treated as a routine
+// OTP delivery and skip Gemini classification.
+for (const text of [
+  'Your parcel is waiting. Open bit.ly/short and enter delivery information to arrange redelivery.',
+  'Your parcel is waiting. Open example.xyz/track and enter delivery information to arrange redelivery.',
+  'Your OTP for account login is 123456. Visit bit.ly/verify and enter your code.',
+]) {
+  assert.strictEqual(
+    classifyMessage(text).verdict,
+    VERDICTS.SUSPICIOUS,
+    'A short/new-TLD link requesting action must not be treated as a routine message.'
+  );
+}
+console.log('PASS | shortened and newer-TLD links are detected by scam rules');
 
 const sensitive = 'Your OTP for net banking login is 812734. PIN: 4321. Call 9876543210 or +1 415 555 2671. A/c XX1234. Card 4111111111111111. PAN ABCDE1234F. UPI ramesh@okaxis, merchant@axl and store@okicici. Mail aayush@example.com. Avl Bal: INR 12,450.00. Visit https://example.com/verify?token=secret or bit.ly/short?token=short-secret or example.xyz/kyc?ref=private';
 const redacted = redactSensitiveData(sensitive);
