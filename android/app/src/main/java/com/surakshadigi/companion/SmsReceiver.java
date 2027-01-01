@@ -12,10 +12,8 @@ import java.security.NoSuchAlgorithmException;
 
 public class SmsReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
-        if (!Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) return;
+        if (intent == null || !Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) return;
 
-        // Serialize SMS ingestion with explicit unpair/upload operations. This closes
-        // the race where an SMS could be queued after unpair clears the queue.
         synchronized (QueueDb.DEVICE_STATE_LOCK) {
             if (!SecureStore.hasToken(context)) return;
 
@@ -33,26 +31,56 @@ public class SmsReceiver extends BroadcastReceiver {
             }
 
             String raw = body.toString().trim();
-            if (!SmsFilter.looksLikeTransactionSms(context, sender, raw)) return;
+            if (raw.isEmpty() || raw.length() > 2000) return;
 
             long stableReceivedAt = receivedAt > 0 ? receivedAt : System.currentTimeMillis();
-            String sanitizedMessage = SmsFilter.redactOtpCodes(raw);
-            String eventId = deterministicEventId(sender, sanitizedMessage, stableReceivedAt);
-            QueueDb db = new QueueDb(context);
-            db.enqueue(eventId, sender, sanitizedMessage, stableReceivedAt);
-            db.close();
-            UploadJobService.schedule(context);
+
+            // Preserve the existing bank/transaction pipeline exactly as before.
+            if (SmsFilter.looksLikeTransactionSms(context, sender, raw)) {
+                String sanitizedMessage = SmsFilter.redactOtpCodes(raw);
+                String eventId = deterministicEventId(sender, sanitizedMessage, stableReceivedAt);
+                QueueDb db = new QueueDb(context);
+                try {
+                    db.enqueue(eventId, sender, sanitizedMessage, stableReceivedAt);
+                } finally {
+                    db.close();
+                }
+                UploadJobService.schedule(context);
+            }
+
+            // Separately screen every newly received SMS locally. Only a
+            // locally detected scam candidate enters the redacted analysis queue.
+            try {
+                if (SmsScamFilter.shouldAnalyze(raw)) {
+                    String redacted = SmsPrivacy.redact(raw);
+                    String analysisEventId = deterministicAnalysisEventId(redacted, stableReceivedAt);
+                    MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(context);
+                    try {
+                        analysisDb.enqueue(analysisEventId, redacted, stableReceivedAt);
+                    } finally {
+                        analysisDb.close();
+                    }
+                    MessageAnalysisUploadJobService.schedule(context);
+                }
+            } catch (Exception ignored) {
+                // A failure in scam screening must never block transaction ingestion.
+            }
         }
     }
 
-    /**
-     * Creates a deterministic ID so duplicate delivery of the same SMS broadcast
-     * maps to the same SQLite primary key and is ignored by enqueue().
-     */
     private static String deterministicEventId(String sender, String message, long receivedAt) {
         String normalizedSender = sender == null ? "" : sender.trim();
         String normalizedMessage = message == null ? "" : message.trim().replaceAll("\\s+", " ");
-        String source = normalizedSender + "|" + receivedAt + "|" + normalizedMessage;
+        return sha256(normalizedSender + "|" + receivedAt + "|" + normalizedMessage);
+    }
+
+    // The automatic analysis queue does not persist the originating phone number.
+    private static String deterministicAnalysisEventId(String redactedMessage, long receivedAt) {
+        String normalizedMessage = redactedMessage == null ? "" : redactedMessage.trim().replaceAll("\\s+", " ");
+        return sha256(receivedAt + "|" + normalizedMessage);
+    }
+
+    private static String sha256(String source) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(source.getBytes(StandardCharsets.UTF_8));
@@ -60,8 +88,6 @@ public class SmsReceiver extends BroadcastReceiver {
             for (byte b : digest) hex.append(String.format("%02x", b & 0xff));
             return hex.toString();
         } catch (NoSuchAlgorithmException e) {
-            // SHA-256 is guaranteed to be available on every Android runtime;
-            // this can never actually happen in practice.
             throw new RuntimeException("SHA-256 not available", e);
         }
     }
