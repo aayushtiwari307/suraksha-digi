@@ -38,6 +38,13 @@ for (const text of [
 }
 console.log('PASS | shortened and newer-TLD links are detected by scam rules');
 
+assert.strictEqual(
+  classifyMessage('Your parcel is waiting. Open [LINK REDACTED] and enter delivery information to arrange redelivery.').verdict,
+  VERDICTS.SUSPICIOUS,
+  'A locally redacted URL marker must preserve link evidence for backend classification.'
+);
+console.log('PASS | backend scam rules recognize locally redacted link evidence');
+
 const sensitive = 'Your OTP for net banking login is 812734. PIN: 4321. Call 9876543210 or +1 415 555 2671. A/c XX1234. Card 4111111111111111. PAN ABCDE1234F. UPI ramesh@okaxis, merchant@axl and store@okicici. Mail aayush@example.com. Avl Bal: INR 12,450.00. Visit https://example.com/verify?token=secret or bit.ly/short?token=short-secret or example.xyz/kyc?ref=private';
 const redacted = redactSensitiveData(sensitive);
 for (const secret of ['812734', '4321', '9876543210', '+1 415 555 2671', 'XX1234', '4111111111111111', 'ABCDE1234F', 'ramesh@okaxis', 'merchant@axl', 'store@okicici', 'aayush@example.com', '12,450.00', 'https://example.com/verify', 'bit.ly/short', 'short-secret', 'example.xyz/kyc', 'private']) {
