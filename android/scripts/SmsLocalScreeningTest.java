@@ -60,6 +60,8 @@ public final class SmsLocalScreeningTest {
         checkRedacted("OTP before label is redacted", secrets, "123456");
         checkRedacted("PIN is redacted", secrets, "4321");
         checkRedacted("Phone is redacted", secrets, "9876543210");
+        checkRedacted("Spaced Indian phone is redacted", secrets, "+91 98765 43210");
+        checkRedacted("Spaced international phone is redacted", secrets, "+1 415 555 2671");
         checkRedacted("PAN is redacted", secrets, "ABCDE1234F");
         checkRedacted("Aadhaar is redacted", secrets, "123456789012");
         checkRedacted("Card number is redacted", secrets, "4111111111111111");
