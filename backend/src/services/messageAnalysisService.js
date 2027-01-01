@@ -126,7 +126,7 @@ const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '', source
     confidence,
     reasonCodes,
     aiEnhanced,
-    source: source === 'device_share' ? 'device_share' : 'manual',
+    source: ['device_share', 'auto_device'].includes(source) ? source : 'manual',
     expiresAt,
   });
 
