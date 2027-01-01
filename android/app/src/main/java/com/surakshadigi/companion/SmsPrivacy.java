@@ -7,6 +7,7 @@ public final class SmsPrivacy {
     private static final Pattern URL = Pattern.compile("(?i)\\b(?:https?://|www\\.)[^\\s]+");
     private static final Pattern DOMAIN = Pattern.compile("(?i)(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b(?:[/?#][^\\s]*)?");
     private static final Pattern OTP = Pattern.compile("(?i)\\b((?:otp|one[- ]time password|verification code|security code)\\b[^.!?\\n]{0,70}?)(\\b\\d{4,8}\\b)");
+    private static final Pattern OTP_BEFORE_LABEL = Pattern.compile("(?i)\\b\\d{4,8}\\b(?=\\s+(?:is your|is the|is an)\\s+(?:otp|one[- ]time password|verification code)\\b)");
     private static final Pattern PIN_CVV = Pattern.compile("(?i)\\b((?:cvv|cvc|upi\\s+pin|atm\\s+pin|pin)\\b[^.!?\\n]{0,35}?)(\\b\\d{3,6}\\b)");
     private static final Pattern PAN = Pattern.compile("(?i)\\b[A-Z]{5}\\d{4}[A-Z]\\b");
     private static final Pattern PHONE = Pattern.compile("(?<!\\w)(?:\\+?\\d{1,3}[\\s().-]?)?(?:[6-9]\\d{9}|\\d{10})(?!\\w)");
@@ -22,6 +23,7 @@ public final class SmsPrivacy {
         String text = URL.matcher(input).replaceAll("[LINK REDACTED]");
         text = DOMAIN.matcher(text).replaceAll("[LINK REDACTED]");
         text = OTP.matcher(text).replaceAll("$1[CODE REDACTED]");
+        text = OTP_BEFORE_LABEL.matcher(text).replaceAll("[CODE REDACTED]");
         text = PIN_CVV.matcher(text).replaceAll("$1[PIN/CVV REDACTED]");
         text = BALANCE.matcher(text).replaceAll("$1[BALANCE REDACTED]");
         text = ACCOUNT.matcher(text).replaceAll("$1[ACCOUNT/CARD REDACTED]");
