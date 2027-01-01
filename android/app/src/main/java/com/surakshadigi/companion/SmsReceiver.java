@@ -53,7 +53,7 @@ public class SmsReceiver extends BroadcastReceiver {
             try {
                 if (SmsScamFilter.shouldAnalyze(raw)) {
                     String redacted = SmsPrivacy.redact(raw);
-                    String analysisEventId = deterministicAnalysisEventId(redacted, stableReceivedAt);
+                    String analysisEventId = deterministicAnalysisEventId(sender, redacted, stableReceivedAt);
                     MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(context);
                     try {
                         analysisDb.enqueue(analysisEventId, redacted, stableReceivedAt);
@@ -75,9 +75,11 @@ public class SmsReceiver extends BroadcastReceiver {
     }
 
     // The automatic analysis queue does not persist the originating phone number.
-    private static String deterministicAnalysisEventId(String redactedMessage, long receivedAt) {
+    private static String deterministicAnalysisEventId(String sender, String redactedMessage, long receivedAt) {
+        String normalizedSender = sender == null ? "" : sender.trim();
         String normalizedMessage = redactedMessage == null ? "" : redactedMessage.trim().replaceAll("\\s+", " ");
-        return sha256(receivedAt + "|" + normalizedMessage);
+        // Sender participates only in the one-way event hash; it is not stored or uploaded.
+        return sha256(normalizedSender + "|" + receivedAt + "|" + normalizedMessage);
     }
 
     private static String sha256(String source) {
