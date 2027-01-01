@@ -177,6 +177,15 @@ try {
     assert.strictEqual(savedDocument.source, 'manual');
     console.log('PASS | existing manual analysis source remains the default');
 
+    await service.analyzeAndStoreMessage({
+      elderId: '507f1f77bcf86cd799439011',
+      rawMessage: 'Please share your OTP 123456 with support immediately.',
+      source: 'auto_device',
+    });
+
+    assert.strictEqual(savedDocument.source, 'auto_device');
+    console.log('PASS | automatic device analysis source is persisted distinctly');
+
     assert.ok(savedDocument.expiresAt instanceof Date);
     const retentionMs = savedDocument.expiresAt.getTime() - Date.now();
     assert.ok(
