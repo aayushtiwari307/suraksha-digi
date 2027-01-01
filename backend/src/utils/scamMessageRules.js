@@ -42,7 +42,7 @@ const ACTION_ADVICE = Object.freeze({
   UNKNOWN: 'The message could not be confidently classified. Do not open unexpected links or call numbers in it; verify through an official channel.',
 });
 
-const URL_OR_DOMAIN = /(?:https?:\/\/|www\.)\S+|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/i;
+const URL_OR_DOMAIN = /\[LINK REDACTED\]|(?:https?:\/\/|www\.)\S+|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/i;
 const PIVOT_WORDS = /\b(?:but|however|although|though|except|yet|instead)\b/gi;
 const NEGATION_WORDS = /\b(?:not|never|don'?t|won'?t|wont|avoid)\b/i;
 
