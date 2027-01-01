@@ -31,7 +31,7 @@ public class SmsReceiver extends BroadcastReceiver {
             }
 
             String raw = body.toString().trim();
-            if (raw.isEmpty() || raw.length() > 2000) return;
+            if (raw.isEmpty()) return;
 
             long stableReceivedAt = receivedAt > 0 ? receivedAt : System.currentTimeMillis();
 
