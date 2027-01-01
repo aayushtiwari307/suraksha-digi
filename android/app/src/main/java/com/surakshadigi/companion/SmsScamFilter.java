@@ -1,0 +1,62 @@
+package com.surakshadigi.companion;
+
+import java.util.regex.Pattern;
+
+/**
+ * Conservative on-device pre-filter. It screens only newly received SMS text
+ * and decides whether a redacted copy should be sent for server-side analysis.
+ * It is not the final scam verdict engine.
+ */
+public final class SmsScamFilter {
+    private static final Pattern NEGATED_CREDENTIAL_REQUEST = Pattern.compile(
+            "(?i)\\b(?:do not|don't|dont|never|must not|should not|shouldn't)\\b.{0,75}\\b(?:share|send|disclose|reveal|provide|give)\\b.{0,55}\\b(?:otp|one[- ]time password|verification code|upi pin|pin|password|cvv|card details)\\b"
+    );
+    private static final Pattern BANK_SECURITY_DISCLAIMER = Pattern.compile(
+            "(?i)\\b(?:bank|we)\\s+will\\s+never\\s+(?:ask|request)\\b.{0,60}\\b(?:otp|pin|password|remote access)\\b"
+    );
+    private static final Pattern CREDENTIAL_REQUEST = Pattern.compile(
+            "(?i)\\b(?:share|send|forward|tell|provide|reveal|read\\s+out|give|submit)\\b.{0,70}\\b(?:otp|one[- ]time password|verification code|upi\\s+pin|pin|password|cvv|card details)\\b"
+    );
+    private static final Pattern REMOTE_ACCESS_REQUEST = Pattern.compile(
+            "(?i)\\b(?:install|download|grant|enable|allow|give|provide|share)\\b.{0,65}\\b(?:remote access|screen\\s*share|screen sharing|anydesk|teamviewer|quicksupport)\\b|\\bshare\\s+(?:your\\s+)?screen\\b"
+    );
+    private static final Pattern UPI_COLLECT_PIN_TRICK = Pattern.compile(
+            "(?i)\\b(?:receive|collect|refund|reverse|credit)\\b.{0,100}\\b(?:enter|type|input|approve)\\b.{0,45}\\b(?:upi\\s+)?pin\\b|\\b(?:enter|type|input)\\b.{0,45}\\bupi\\s+pin\\b.{0,100}\\b(?:receive|refund|reverse|credit)\\b"
+    );
+    private static final Pattern URGENT_ACCOUNT_ACTION = Pattern.compile(
+            "(?is)\\b(?:account|banking|sbi|yono|kyc|sim|fastag|electricity|power)\\b.{0,120}\\b(?:blocked|block|frozen|suspended|disconnect|disconnected|expire|expired|urgent|immediately)\\b.{0,140}\\b(?:click|open|update|verify|pay|submit|send|call|contact|link)\\b"
+    );
+    private static final Pattern SUSPICIOUS_LINK_ACTION = Pattern.compile(
+            "(?is)(?:https?://|www\\.|(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b).{0,150}\\b(?:verify|update|submit|confirm|pay|claim|enter|login|kyc|reactivate|delivery information|personal details)\\b|\\b(?:verify|update|submit|confirm|pay|claim|enter|login|kyc|reactivate)\\b.{0,100}(?:https?://|www\\.|(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b)"
+    );
+    private static final Pattern URGENT_CALLBACK = Pattern.compile(
+            "(?is)\\b(?:police|court|legal action|arrest|customer care|support|officer|agent|bank)\\b.{0,110}\\b(?:call|contact|callback)\\b.{0,100}\\b(?:immediately|urgent|now|avoid|blocked|suspended|account details|verification)\\b"
+    );
+    private static final Pattern PRIZE_FEE = Pattern.compile(
+            "(?is)\\b(?:prize|lottery|winnings?|won)\\b.{0,110}\\b(?:processing fee|registration fee|claim fee|pay|payment)\\b"
+    );
+    private static final Pattern IDENTITY_DOCUMENT_REQUEST = Pattern.compile(
+            "(?is)\\b(?:send|share|upload|whatsapp)\\b.{0,100}\\b(?:photo|copy|image|aadhaar|pan|passport|identity document)\\b.{0,100}\\b(?:whatsapp|account|suspension|blocked|verification)\\b"
+    );
+
+    private SmsScamFilter() {}
+
+    public static boolean shouldAnalyze(String message) {
+        if (message == null) return false;
+        String text = message.trim();
+        if (text.length() < 8 || text.length() > 2000) return false;
+
+        // Remove explicit safety disclaimers before looking for a positive demand.
+        String candidateText = NEGATED_CREDENTIAL_REQUEST.matcher(text).replaceAll(" ");
+        candidateText = BANK_SECURITY_DISCLAIMER.matcher(candidateText).replaceAll(" ");
+
+        return CREDENTIAL_REQUEST.matcher(candidateText).find()
+                || REMOTE_ACCESS_REQUEST.matcher(candidateText).find()
+                || UPI_COLLECT_PIN_TRICK.matcher(candidateText).find()
+                || URGENT_ACCOUNT_ACTION.matcher(candidateText).find()
+                || SUSPICIOUS_LINK_ACTION.matcher(candidateText).find()
+                || URGENT_CALLBACK.matcher(candidateText).find()
+                || PRIZE_FEE.matcher(candidateText).find()
+                || IDENTITY_DOCUMENT_REQUEST.matcher(candidateText).find();
+    }
+}
