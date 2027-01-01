@@ -10,7 +10,7 @@ public final class SmsPrivacy {
     private static final Pattern OTP_BEFORE_LABEL = Pattern.compile("(?i)\\b\\d{4,8}\\b(?=\\s+(?:is your|is the|is an)\\s+(?:otp|one[- ]time password|verification code)\\b)");
     private static final Pattern PIN_CVV = Pattern.compile("(?i)\\b((?:cvv|cvc|upi\\s+pin|atm\\s+pin|pin)\\b[^.!?\\n]{0,35}?)(\\b\\d{3,6}\\b)");
     private static final Pattern PAN = Pattern.compile("(?i)\\b[A-Z]{5}\\d{4}[A-Z]\\b");
-    private static final Pattern PHONE = Pattern.compile("(?<!\\w)(?:\\+?\\d{1,3}[\\s().-]?)?(?:[6-9]\\d{9}|\\d{10})(?!\\w)");
+    private static final Pattern PHONE = Pattern.compile("(?<!\\w)(?:\\+?\\d{1,3}[\\s().-]?)?\\d(?:[\\s().-]*\\d){9,14}(?!\\w)");
     private static final Pattern AADHAAR = Pattern.compile("\\b\\d{12}\\b");
     private static final Pattern CARD = Pattern.compile("\\b\\d{13,19}\\b");
     private static final Pattern ACCOUNT = Pattern.compile("(?i)\\b((?:a/c|acct|account|card)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)(?:x{2,}[\\s-]*\\d{2,}|\\d[\\d -]{5,18}\\d)\\b");
