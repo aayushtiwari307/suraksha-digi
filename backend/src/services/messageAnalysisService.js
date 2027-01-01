@@ -91,7 +91,7 @@ const shouldCallGemini = ({ verdict }) =>
   verdict !== VERDICTS.HIGH_RISK
   && verdict !== VERDICTS.NO_WARNING_SIGNS;
 
-const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '' }) => {
+const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '', source = 'manual' }) => {
   const ruleResult = classifyMessage(rawMessage);
   const redactedText = redactSensitiveData(rawMessage);
   const redactedSender = redactSensitiveData(sender).slice(0, 120);
@@ -126,7 +126,7 @@ const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '' }) => {
     confidence,
     reasonCodes,
     aiEnhanced,
-    source: 'manual',
+    source: source === 'device_share' ? 'device_share' : 'manual',
     expiresAt,
   });
 

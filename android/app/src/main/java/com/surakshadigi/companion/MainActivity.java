@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ClipboardManager;
 import android.content.ClipData;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -25,6 +26,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -64,7 +66,19 @@ public class MainActivity extends Activity {
         handler = new Handler(getMainLooper());
         buildUi();
         log("App opened");
-        requestSmsPermissionIfNeeded(true);
+
+        // Sharing a message does not require automatic SMS permission.
+        if (isTextShareIntent(getIntent())) {
+            handleIncomingShare(getIntent());
+        } else {
+            requestSmsPermissionIfNeeded(true);
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShare(intent);
     }
 
     private void buildUi() {
@@ -175,6 +189,228 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
+    private boolean isTextShareIntent(Intent intent) {
+        return intent != null
+                && Intent.ACTION_SEND.equals(intent.getAction())
+                && "text/plain".equalsIgnoreCase(intent.getType());
+    }
+
+    private void handleIncomingShare(Intent intent) {
+        if (!isTextShareIntent(intent)) return;
+
+        CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+
+        if (shared == null) {
+            showError("The shared item does not contain readable text");
+            return;
+        }
+
+        String message = shared.toString().trim();
+
+        if (message.isEmpty()) {
+            showError("The shared message is empty");
+            return;
+        }
+
+        if (message.length() > 2000) {
+            showError("This message is too long. Please share a message under 2000 characters.");
+            return;
+        }
+
+        // Never write the original message into the activity log.
+        log("Shared message received; waiting for user confirmation");
+        showSharedMessagePreview(message);
+    }
+
+    private void showSharedMessagePreview(String message) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(4), dp(8), dp(4), dp(4));
+
+        TextView introduction = text(
+                "Review the selected message before sending it for analysis.",
+                13, false, Color.rgb(71, 85, 105)
+        );
+        content.addView(introduction, lp(0, 0, 0, 10));
+
+        ScrollView previewScroll = new ScrollView(this);
+        TextView preview = text(
+                message, 14, false, Color.rgb(15, 23, 42)
+        );
+        preview.setTextIsSelectable(true);
+        preview.setPadding(dp(10), dp(10), dp(10), dp(10));
+        previewScroll.addView(preview);
+
+        content.addView(
+                previewScroll,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(230)
+                )
+        );
+
+        TextView privacyNote = text(
+                "Nothing is sent until you tap Analyze. The message is sent to your paired SurakshaDigi server. Sensitive information is redacted before storage and before any Gemini analysis.",
+                11, false, Color.rgb(100, 116, 139)
+        );
+        content.addView(privacyNote, lp(0, 10, 0, 0));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Review shared message")
+                .setView(content)
+                .setNegativeButton("Cancel", (dialog, which) ->
+                        log("Shared-message analysis cancelled"))
+                .setPositiveButton("Analyze", (dialog, which) ->
+                        analyzeSharedMessage(message))
+                .show();
+    }
+
+    private void analyzeSharedMessage(String rawMessage) {
+        if (!SecureStore.hasToken(this)) {
+            showError("Pair this phone before analyzing a shared message");
+            return;
+        }
+
+        final String server = AppPrefs.getServerUrl(this);
+
+        if (server == null || server.trim().isEmpty()) {
+            showError("Configure the backend URL and pair this phone first");
+            return;
+        }
+
+        setBusy(true);
+        setStatus(
+                "Analyzing shared message",
+                "Contacting SurakshaDigi server",
+                false
+        );
+        log("User confirmed shared-message analysis");
+
+        executor.execute(() -> {
+            try {
+                String token = SecureStore.getToken(this);
+
+                if (token == null || token.trim().isEmpty()) {
+                    throw new Exception("Device authentication is unavailable. Pair this phone again.");
+                }
+
+                JSONObject payload = new JSONObject();
+                payload.put("rawMessage", rawMessage);
+                payload.put("sender", "");
+
+                ApiClient.Response response = ApiClient.postJson(
+                        server,
+                        "/devices/shared-message",
+                        payload,
+                        token
+                );
+
+                if (!response.isSuccess()) {
+                    String fallback = "Message analysis failed (HTTP " + response.code + ")";
+                    throw new Exception(extractMessage(response.body, fallback));
+                }
+
+                JSONObject responseJson = new JSONObject(response.body);
+                JSONObject analysis = responseJson.optJSONObject("analysis");
+
+                if (analysis == null) {
+                    throw new Exception("The server returned an invalid analysis response");
+                }
+
+                runOnUiThread(() -> {
+                    setBusy(false);
+                    setStatus(
+                            "Analysis completed",
+                            "Review the message safety result",
+                            false
+                    );
+                    log("Shared-message analysis completed: "
+                            + analysis.optString("verdict", "UNKNOWN"));
+                    showSharedMessageResult(analysis);
+                });
+
+            } catch (Exception e) {
+                String friendly = userFriendlyError(e);
+                log("Shared-message analysis failed");
+
+                runOnUiThread(() -> {
+                    setBusy(false);
+                    setStatus("Analysis failed", friendly, true);
+                    showToast(friendly);
+                });
+            }
+        });
+    }
+
+    private void showSharedMessageResult(JSONObject analysis) {
+        String verdict = analysis.optString("verdict", "UNKNOWN");
+        String title;
+
+        switch (verdict) {
+            case "HIGH_RISK":
+                title = "High-risk message";
+                break;
+            case "SUSPICIOUS":
+                title = "Suspicious message";
+                break;
+            case "NO_WARNING_SIGNS":
+                title = "No warning signs detected";
+                break;
+            default:
+                title = "Unable to classify confidently";
+                break;
+        }
+
+        StringBuilder details = new StringBuilder();
+
+        details.append("Verdict: ")
+                .append(verdict.replace('_', ' '))
+                .append("\n");
+
+        double confidence = analysis.optDouble("confidence", -1);
+
+        if (confidence >= 0 && confidence <= 1) {
+            details.append("Confidence: ")
+                    .append(Math.round(confidence * 100))
+                    .append("%\n");
+        }
+
+        String category = analysis.optString("category", "");
+
+        if (!category.isEmpty()) {
+            details.append("Category: ")
+                    .append(category)
+                    .append("\n");
+        }
+
+        JSONArray reasons = analysis.optJSONArray("reasons");
+
+        if (reasons != null && reasons.length() > 0) {
+            details.append("\nWhy was it flagged?\n");
+
+            for (int i = 0; i < reasons.length(); i++) {
+                String reason = reasons.optString(i, "");
+
+                if (!reason.isEmpty()) {
+                    details.append("- ")
+                            .append(reason)
+                            .append("\n");
+                }
+            }
+        }
+
+        details.append("\nRecommended action:\n")
+                .append(analysis.optString(
+                        "advice",
+                        "Verify the message through an official channel before acting."
+                ));
+
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(details.toString())
+                .setPositiveButton("Done", null)
+                .show();
+    }
     private void pair() {
         final String serverRaw = serverInput.getText().toString().trim();
         final String code = codeInput.getText().toString().trim().toUpperCase(Locale.ROOT);
@@ -190,7 +426,7 @@ public class MainActivity extends Activity {
         final String server = ApiClient.normalizeBaseUrl(serverRaw);
         AppPrefs.setServerUrl(this, server);
         setBusy(true);
-        setStatus("Pairing device…", "Contacting SurakshaDigi securely", false);
+        setStatus("Pairing device…", "Contacting SurakshaDigi server", false);
         log("Pair button tapped");
         log("Using " + server);
 

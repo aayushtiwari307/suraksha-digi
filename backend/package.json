@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "node scripts/fraud-engine.test.js && node scripts/auth-flow.test.js && node scripts/fraud-service.test.js && node scripts/device-pairing.test.js && node scripts/device-sms-endpoint.test.js && node scripts/sms-parser.test.js && node scripts/message-regression.test.js && node scripts/message-analysis.test.js"
+    "test": "node scripts/fraud-engine.test.js && node scripts/auth-flow.test.js && node scripts/fraud-service.test.js && node scripts/device-pairing.test.js && node scripts/device-sms-endpoint.test.js && node scripts/device-shared-message.test.js && node scripts/sms-parser.test.js && node scripts/message-regression.test.js && node scripts/message-analysis.test.js"
   },
   "license": "ISC",
   "dependencies": {
