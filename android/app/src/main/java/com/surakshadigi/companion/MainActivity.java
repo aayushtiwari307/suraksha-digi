@@ -94,7 +94,7 @@ public class MainActivity extends Activity {
 
         TextView title = text("SurakshaDigi", 28, true, Color.rgb(15, 23, 42));
         root.addView(title);
-        TextView subtitle = text("Companion for safe transaction monitoring", 14, false, Color.rgb(71, 85, 105));
+        TextView subtitle = text("Automatic SMS safety screening and transaction monitoring", 14, false, Color.rgb(71, 85, 105));
         root.addView(subtitle, lp(0, 4, 0, 18));
 
         LinearLayout statusCard = card();
@@ -610,7 +610,7 @@ public class MainActivity extends Activity {
         }
         if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED) {
             permissionText.setText("SMS permission: granted ✓");
-            setStatus("SMS permission granted", "Incoming transaction SMS can now be captured", false);
+            setStatus("SMS permission granted", "New SMS can now be screened locally for scam patterns", false);
             showToast("SMS permission is already granted");
             log("SMS permission = GRANTED");
         } else {
@@ -633,12 +633,12 @@ public class MainActivity extends Activity {
         if (requestCode != SMS_PERMISSION_REQUEST) return;
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             permissionText.setText("SMS permission: granted ✓");
-            setStatus("SMS permission granted", "The companion is ready to monitor relevant transaction SMS", false);
+            setStatus("SMS permission granted", "New SMS will be screened locally; only scam candidates are sent after redaction", false);
             showToast("SMS permission granted");
             log("SMS permission result = GRANTED");
         } else {
             permissionText.setText("SMS permission: denied");
-            setStatus("SMS permission denied", "The app cannot capture incoming transaction SMS until permission is granted", true);
+            setStatus("SMS permission denied", "The app cannot screen newly received SMS until permission is granted", true);
             showToast("SMS permission was denied");
             log("SMS permission result = DENIED");
         }
