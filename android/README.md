@@ -65,7 +65,10 @@ if ($LASTEXITCODE -ne 0) { throw "Java screening tests failed." }
 
 ## Security & privacy
 
-- Does **not** read the phone's SMS inbox/history — only reacts to new incoming messages matching a transaction-like pattern.
+- Does **not** read the phone's SMS inbox/history — only reacts to new incoming SMS broadcasts while paired.
+- Every new message is screened locally using conservative patterns. Ordinary messages stay on the phone; only candidate scam messages are sent after OTP/PIN, phone, account, identity, balance, email, UPI-ID and URL redaction.
+- Automatic-analysis queue rows store redacted message text only (no sender number). Rows older than seven days are purged whenever the queue database is opened.
+- Automatic analysis results are stored as `auto_device` with the existing 90-day server retention. Phone notifications for suspicious/high-risk results do not show original message content.
 - Device auth token is encrypted via Android Keystore before storage.
 - Pending events remain local until the backend confirms receipt.
 - Cleartext traffic is disabled at the manifest level; HTTPS only.
