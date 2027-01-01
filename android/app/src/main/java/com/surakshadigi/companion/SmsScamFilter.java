@@ -16,28 +16,28 @@ public final class SmsScamFilter {
             "(?i)\\b(?:but|however|although|though|except|yet|instead)\\b"
     );
     private static final Pattern CREDENTIAL_REQUEST = Pattern.compile(
-            "(?is)\\b(?:share|send|forward|tell|provide|reveal|read\\s+out|give|submit)\\b.{0,70}\\b(?:otp|one[- ]time password|verification code|upi\\s+pin|pin|password|cvv|card details)\\b"
+            "(?is)\\b(?:share|send|forward|tell|provide|reveal|read\\s+out|give|submit)\\b.{0,70}?\\b(?:otp|one[- ]time password|verification code|upi\\s+pin|pin|password|cvv|card details)\\b"
     );
     private static final Pattern REMOTE_ACCESS_REQUEST = Pattern.compile(
-            "(?is)\\b(?:install|download|grant|enable|allow|give|provide|share)\\b.{0,65}\\b(?:remote access|screen\\s*share|screen sharing|anydesk|teamviewer|quicksupport)\\b|\\bshare\\s+(?:your\\s+)?screen\\b"
+            "(?is)\\b(?:install|download|grant|enable|allow|give|provide|share)\\b.{0,65}?\\b(?:remote access|screen\\s*share|screen sharing|anydesk|teamviewer|quicksupport)\\b|\\bshare\\s+(?:your\\s+)?screen\\b"
     );
     private static final Pattern UPI_COLLECT_PIN_TRICK = Pattern.compile(
-            "(?is)\\b(?:receive|collect|refund|reverse|credit)\\b.{0,100}\\b(?:enter|type|input|approve)\\b.{0,45}\\b(?:upi\\s+)?pin\\b|\\b(?:enter|type|input)\\b.{0,45}\\bupi\\s+pin\\b.{0,100}\\b(?:receive|refund|reverse|credit)\\b"
+            "(?is)\\b(?:receive|collect|refund|reverse|credit)\\b.{0,100}?\\b(?:enter|type|input|approve)\\b.{0,45}?\\b(?:upi\\s+)?pin\\b|\\b(?:enter|type|input)\\b.{0,45}?\\bupi\\s+pin\\b.{0,100}?\\b(?:receive|refund|reverse|credit)\\b"
     );
     private static final Pattern URGENT_ACCOUNT_ACTION = Pattern.compile(
-            "(?is)\\b(?:account|banking|sbi|yono|kyc|sim|fastag|electricity|power)\\b.{0,120}\\b(?:blocked|block|frozen|suspended|disconnect|disconnected|expire|expired|urgent|immediately)\\b.{0,140}\\b(?:click|open|update|verify|pay|submit|send|call|contact|link)\\b"
+            "(?is)\\b(?:account|banking|sbi|yono|kyc|sim|fastag|electricity|power)\\b.{0,120}?\\b(?:blocked|block|frozen|suspended|disconnect|disconnected|expire|expired|urgent|immediately)\\b.{0,140}?\\b(?:click|open|update|verify|pay|submit|send|call|contact|link)\\b"
     );
     private static final Pattern SUSPICIOUS_LINK_ACTION = Pattern.compile(
-            "(?is)(?:https?://|www\\.|(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b).{0,150}\\b(?:verify|update|submit|confirm|pay|claim|enter|login|kyc|reactivate|delivery information|personal details)\\b|\\b(?:verify|update|submit|confirm|pay|claim|enter|login|kyc|reactivate)\\b.{0,100}(?:https?://|www\\.|(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b)"
+            "(?is)(?:https?://|www\\.|(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b).{0,150}?\\b(?:verify|update|submit|confirm|pay|claim|enter|login|kyc|reactivate|delivery information|personal details)\\b|\\b(?:verify|update|submit|confirm|pay|claim|enter|login|kyc|reactivate)\\b.{0,100}?(?:https?://|www\\.|(?<![@\\w])\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b)"
     );
     private static final Pattern URGENT_CALLBACK = Pattern.compile(
-            "(?is)\\b(?:police|court|legal action|arrest|customer care|support|officer|agent|bank)\\b.{0,110}\\b(?:call|contact|callback)\\b.{0,100}\\b(?:immediately|urgent|now|avoid|blocked|suspended|account details|verification)\\b"
+            "(?is)\\b(?:police|court|legal action|arrest|customer care|support|officer|agent|bank)\\b.{0,110}?\\b(?:call|contact|callback)\\b.{0,100}?\\b(?:immediately|urgent|now|avoid|blocked|suspended|account details|verification)\\b"
     );
     private static final Pattern PRIZE_FEE = Pattern.compile(
-            "(?is)\\b(?:prize|lottery|winnings?|won)\\b.{0,110}\\b(?:processing fee|registration fee|claim fee|pay|payment)\\b"
+            "(?is)\\b(?:prize|lottery|winnings?|won)\\b.{0,110}?\\b(?:processing fee|registration fee|claim fee|pay|payment)\\b"
     );
     private static final Pattern IDENTITY_DOCUMENT_REQUEST = Pattern.compile(
-            "(?is)\\b(?:send|share|upload|whatsapp)\\b.{0,100}\\b(?:photo|copy|image|aadhaar|pan|passport|identity document)\\b.{0,100}\\b(?:whatsapp|account|suspension|blocked|verification)\\b"
+            "(?is)\\b(?:send|share|upload|whatsapp)\\b.{0,100}?\\b(?:photo|copy|image|aadhaar|pan|passport|identity document)\\b.{0,100}?\\b(?:whatsapp|account|suspension|blocked|verification)\\b"
     );
 
     private SmsScamFilter() {}
