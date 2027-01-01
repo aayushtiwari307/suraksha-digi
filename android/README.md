@@ -30,7 +30,7 @@ Building and pairing the Android app takes a few minutes of setup. If you'd rath
 4. Each new message is checked locally by a conservative scam-candidate pre-filter:
    - Ordinary personal messages, routine promotions, and benign OTP deliveries stay on the phone and are not uploaded.
    - Messages matching credential-harvesting, remote-access, suspicious-link, urgent account-action, callback, prize-fee, or identity-document patterns are redacted locally and placed in a separate analysis queue.
-   - The automatic queue stores no sender number and retains redacted pending messages for at most seven days.
+   - The automatic queue stores no sender number. Rows older than seven days are purged whenever the queue database is opened.
 5. Bank/UPI transaction-like messages continue through the original transaction queue and `POST /api/devices/sms-event` pipeline unchanged. A message that independently matches scam patterns can also enter the separate redacted analysis queue.
 6. The automatic analysis job uploads redacted candidates to authenticated `POST /api/devices/auto-message`. The backend applies the full scam classifier, stores the result with source `auto_device`, and retains the redacted analysis for 90 days.
 7. `HIGH_RISK` and `SUSPICIOUS` results produce a private phone notification that does not display the original message. Temporary network or rate-limit failures retry through Android `JobScheduler`.
