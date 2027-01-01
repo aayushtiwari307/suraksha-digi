@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int SMS_PERMISSION_REQUEST = 501;
+    private static final int NOTIFICATION_PERMISSION_REQUEST = 502;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
 
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
             handleIncomingShare(getIntent());
         } else {
             requestSmsPermissionIfNeeded(true);
+            requestNotificationPermissionIfNeeded();
         }
     }
 
@@ -170,7 +172,7 @@ public class MainActivity extends Activity {
         LinearLayout permissionCard = card();
         permissionText = text("SMS permission: checking…", 13, true, Color.rgb(51, 65, 85));
         permissionCard.addView(permissionText);
-        permissionCard.addView(text("The companion only forwards messages that look like bank/transaction SMS. It does not read your normal SMS history.", 11, false, Color.rgb(100, 116, 139)), lp(0, 5, 0, 0));
+        permissionCard.addView(text("New incoming SMS are screened locally. Only messages matching scam-warning patterns are redacted and sent for analysis; ordinary messages stay on this phone. The app does not read your existing SMS history.", 11, false, Color.rgb(100, 116, 139)), lp(0, 5, 0, 0));
         root.addView(permissionCard, lp(0, 0, 0, 16));
 
         LinearLayout logCard = card();
@@ -453,6 +455,7 @@ public class MainActivity extends Activity {
                     showToast("Device paired successfully");
                     log("Pairing completed successfully");
                     UploadJobService.schedule(this);
+                    MessageAnalysisUploadJobService.schedule(this);
                     setBusy(false);
                 });
             } catch (Exception e) {
@@ -472,14 +475,19 @@ public class MainActivity extends Activity {
             showError("Pair the device before retrying uploads");
             return;
         }
-        boolean scheduled = UploadJobService.schedule(this);
+        boolean transactionScheduled = UploadJobService.schedule(this);
+        boolean analysisScheduled = MessageAnalysisUploadJobService.schedule(this);
         QueueDb db = new QueueDb(this);
-        int pending = db.pendingCount();
+        int pendingTransactions = db.pendingCount();
         db.close();
+        MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(this);
+        int pendingAnalysis = analysisDb.pendingCount();
+        analysisDb.close();
+        boolean scheduled = transactionScheduled && analysisScheduled;
         if (scheduled) {
-            setStatus("Retry scheduled", pending + " pending SMS event(s) will be uploaded when network is available", false);
+            setStatus("Retry scheduled", (pendingTransactions + pendingAnalysis) + " pending event(s) will be uploaded when network is available", false);
             showToast("Retry scheduled");
-            log("Upload job scheduled · pending=" + pending);
+            log("Upload jobs scheduled · transaction=" + pendingTransactions + " automatic-analysis=" + pendingAnalysis);
         } else {
             setStatus("Retry could not be scheduled", "Android JobScheduler is unavailable", true);
             showToast("Could not schedule retry");
@@ -513,7 +521,9 @@ public class MainActivity extends Activity {
                     QueueDb db = new QueueDb(this);
                     db.clearAllEvents();
                     db.close();
+                    clearAutomaticAnalysisQueue();
                     UploadJobService.cancel(this);
+                    MessageAnalysisUploadJobService.cancel(this);
                     runOnUiThread(() -> {
                         if (response.isSuccess()) {
                             setStatus("Device unpaired", "This phone can now be paired to another elder · unsent local SMS events were cleared", false);
@@ -533,6 +543,8 @@ public class MainActivity extends Activity {
                         db.clearAllEvents();
                         db.close();
                         UploadJobService.cancel(this);
+                        MessageAnalysisUploadJobService.cancel(this);
+                        clearAutomaticAnalysisQueue();
                     } catch (Exception ignored) {
                         // Local credential is still cleared even if queue cleanup fails.
                     }
@@ -570,6 +582,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void clearAutomaticAnalysisQueue() {
+        MessageAnalysisQueueDb db = new MessageAnalysisQueueDb(this);
+        try {
+            db.clearAll();
+        } finally {
+            db.close();
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    NOTIFICATION_PERMISSION_REQUEST
+            );
+        }
+    }
+
     private void requestSmsPermissionIfNeeded(boolean automatic) {
         log(automatic ? "Checking SMS permission on startup" : "SMS permission button tapped");
         if (android.os.Build.VERSION.SDK_INT < 23) {
@@ -593,6 +624,12 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            log(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    ? "Notification permission = GRANTED"
+                    : "Notification permission = DENIED");
+            return;
+        }
         if (requestCode != SMS_PERMISSION_REQUEST) return;
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             permissionText.setText("SMS permission: granted ✓");
