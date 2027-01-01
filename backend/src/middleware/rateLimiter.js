@@ -36,4 +36,14 @@ const messageAnalysisLimiter = rateLimit({
   message: { success: false, message: 'Too many message-analysis requests. Please try again later.' }
 });
 
-module.exports = { authLimiter, devicePairLimiter, messageAnalysisLimiter };
+// Automatic screening only uploads local rule candidates, but keep a
+// separate allowance so routine manual analysis limits are not exhausted.
+const automaticMessageAnalysisLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many automatic message-analysis requests. Please try again later.' }
+});
+
+module.exports = { authLimiter, devicePairLimiter, messageAnalysisLimiter, automaticMessageAnalysisLimiter };
