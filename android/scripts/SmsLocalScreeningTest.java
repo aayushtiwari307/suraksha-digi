@@ -52,7 +52,7 @@ public final class SmsLocalScreeningTest {
         check("Oversized SMS is ignored", false,
                 SmsScamFilter.shouldAnalyze("A".repeat(2001)));
 
-        String secrets = "OTP 654321; 123456 is your OTP; PIN: 4321; phone 9876543210; "
+        String secrets = "OTP 654321; 123456 is your OTP; PIN: 4321; phone 9876543210; +91 98765 43210; +1 415 555 2671; "
                 + "PAN ABCDE1234F; Aadhaar 123456789012; card 4111111111111111; "
                 + "A/c XX1234; balance INR 12,450.00; email aayush@example.com; "
                 + "UPI ramesh@okaxis; https://example.com/verify?secret=abc";
