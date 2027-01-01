@@ -1,5 +1,6 @@
 package com.surakshadigi.companion;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -8,11 +9,11 @@ import java.util.regex.Pattern;
  * It is not the final scam verdict engine.
  */
 public final class SmsScamFilter {
-    private static final Pattern NEGATED_CREDENTIAL_REQUEST = Pattern.compile(
-            "(?i)\\b(?:do not|don't|dont|never|must not|should not|shouldn't)\\b.{0,75}\\b(?:share|send|disclose|reveal|provide|give)\\b.{0,55}\\b(?:otp|one[- ]time password|verification code|upi pin|pin|password|cvv|card details)\\b"
+    private static final Pattern NEGATION = Pattern.compile(
+            "(?i)\\b(?:not|never|don't|dont|won't|wont|avoid|must not|should not|shouldn't)\\b"
     );
-    private static final Pattern BANK_SECURITY_DISCLAIMER = Pattern.compile(
-            "(?i)\\b(?:bank|we)\\s+will\\s+never\\s+(?:ask|request)\\b.{0,60}\\b(?:otp|pin|password|remote access)\\b"
+    private static final Pattern PIVOT = Pattern.compile(
+            "(?i)\\b(?:but|however|although|though|except|yet|instead)\\b"
     );
     private static final Pattern CREDENTIAL_REQUEST = Pattern.compile(
             "(?i)\\b(?:share|send|forward|tell|provide|reveal|read\\s+out|give|submit)\\b.{0,70}\\b(?:otp|one[- ]time password|verification code|upi\\s+pin|pin|password|cvv|card details)\\b"
@@ -41,22 +42,41 @@ public final class SmsScamFilter {
 
     private SmsScamFilter() {}
 
+    private static boolean hasUnnegatedMatch(String text, Pattern expression) {
+        Matcher matcher = expression.matcher(text);
+        while (matcher.find()) {
+            int sentenceStart = 0;
+            for (int index = matcher.start() - 1; index >= 0; index--) {
+                if (text.charAt(index) == '.' || text.charAt(index) == '!'
+                        || text.charAt(index) == '?' || text.charAt(index) == '\n') {
+                    sentenceStart = index + 1;
+                    break;
+                }
+            }
+
+            String preceding = text.substring(sentenceStart, matcher.start());
+            Matcher pivots = PIVOT.matcher(preceding);
+            int lastPivotEnd = -1;
+            while (pivots.find()) lastPivotEnd = pivots.end();
+            if (lastPivotEnd >= 0) preceding = preceding.substring(lastPivotEnd);
+
+            if (!NEGATION.matcher(preceding).find()) return true;
+        }
+        return false;
+    }
+
     public static boolean shouldAnalyze(String message) {
         if (message == null) return false;
         String text = message.trim();
         if (text.length() < 8 || text.length() > 2000) return false;
 
-        // Remove explicit safety disclaimers before looking for a positive demand.
-        String candidateText = NEGATED_CREDENTIAL_REQUEST.matcher(text).replaceAll(" ");
-        candidateText = BANK_SECURITY_DISCLAIMER.matcher(candidateText).replaceAll(" ");
-
-        return CREDENTIAL_REQUEST.matcher(candidateText).find()
-                || REMOTE_ACCESS_REQUEST.matcher(candidateText).find()
-                || UPI_COLLECT_PIN_TRICK.matcher(candidateText).find()
-                || URGENT_ACCOUNT_ACTION.matcher(candidateText).find()
-                || SUSPICIOUS_LINK_ACTION.matcher(candidateText).find()
-                || URGENT_CALLBACK.matcher(candidateText).find()
-                || PRIZE_FEE.matcher(candidateText).find()
-                || IDENTITY_DOCUMENT_REQUEST.matcher(candidateText).find();
+        return hasUnnegatedMatch(text, CREDENTIAL_REQUEST)
+                || hasUnnegatedMatch(text, REMOTE_ACCESS_REQUEST)
+                || hasUnnegatedMatch(text, UPI_COLLECT_PIN_TRICK)
+                || hasUnnegatedMatch(text, URGENT_ACCOUNT_ACTION)
+                || hasUnnegatedMatch(text, SUSPICIOUS_LINK_ACTION)
+                || hasUnnegatedMatch(text, URGENT_CALLBACK)
+                || hasUnnegatedMatch(text, PRIZE_FEE)
+                || hasUnnegatedMatch(text, IDENTITY_DOCUMENT_REQUEST);
     }
 }
