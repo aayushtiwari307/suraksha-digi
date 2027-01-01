@@ -24,13 +24,17 @@ Building and pairing the Android app takes a few minutes of setup. If you'd rath
 
 ## How it works
 
-1. Family generates a one-time 12-character pairing code for an elder from the SurakshaDigi web dashboard.
+1. A family member generates a one-time 12-character pairing code for an elder from the SurakshaDigi web dashboard.
 2. The Android app is paired using that code + the backend API URL, generating a stable installation ID and a scoped device JWT.
-3. Once SMS permission is granted, the app listens for `SMS_RECEIVED` broadcasts.
-4. Only messages that look like bank/transaction SMS (based on currency patterns and keywords like "debited", "credited", "UPI", "A/c") are forwarded — regular texts are never read or transmitted.
-5. Matching events are queued locally in SQLite and uploaded to the backend's fraud-ingestion API.
-6. Failed uploads (e.g. no network) automatically retry via `JobScheduler`.
-7. The backend parses the SMS, scores it against deterministic fraud signals, and raises an alert on the family dashboard if it looks risky.
+3. Once SMS permission is granted, the app reacts to new `SMS_RECEIVED` broadcasts. It does not query or read the existing SMS inbox/history.
+4. Each new message is checked locally by a conservative scam-candidate pre-filter:
+   - Ordinary personal messages, routine promotions, and benign OTP deliveries stay on the phone and are not uploaded.
+   - Messages matching credential-harvesting, remote-access, suspicious-link, urgent account-action, callback, prize-fee, or identity-document patterns are redacted locally and placed in a separate analysis queue.
+   - The automatic queue stores no sender number and retains redacted pending messages for at most seven days.
+5. Bank/UPI transaction-like messages continue through the original transaction queue and `POST /api/devices/sms-event` pipeline unchanged. A message that independently matches scam patterns can also enter the separate redacted analysis queue.
+6. The automatic analysis job uploads redacted candidates to authenticated `POST /api/devices/auto-message`. The backend applies the full scam classifier, stores the result with source `auto_device`, and retains the redacted analysis for 90 days.
+7. `HIGH_RISK` and `SUSPICIOUS` results produce a private phone notification that does not display the original message. Temporary network or rate-limit failures retry through Android `JobScheduler`.
+8. The Share → preview → Analyze flow remains available for a user who wants to submit a particular message manually.
 
 ## Tech stack
 
