@@ -36,6 +36,25 @@ Building and pairing the Android app takes a few minutes of setup. If you'd rath
 7. `HIGH_RISK` and `SUSPICIOUS` results produce a private phone notification that does not display the original message. Temporary network or rate-limit failures retry through Android `JobScheduler`.
 8. The Share → preview → Analyze flow remains available for a user who wants to submit a particular message manually.
 
+## Local screening tests
+
+The on-device candidate filter and redactor are plain Java and have a standalone JDK test harness. From the `android/` directory in PowerShell:
+
+```powershell
+$testOut = Join-Path $env:TEMP "surakshadigi-screening-test"
+New-Item -ItemType Directory -Force $testOut | Out-Null
+
+javac -d $testOut `
+  app/src/main/java/com/surakshadigi/companion/SmsScamFilter.java `
+  app/src/main/java/com/surakshadigi/companion/SmsPrivacy.java `
+  scripts/SmsLocalScreeningTest.java
+
+if ($LASTEXITCODE -ne 0) { throw "Java screening tests did not compile." }
+
+java -cp $testOut com.surakshadigi.companion.SmsLocalScreeningTest
+if ($LASTEXITCODE -ne 0) { throw "Java screening tests failed." }
+```
+
 ## Tech stack
 
 - **Language:** Java
