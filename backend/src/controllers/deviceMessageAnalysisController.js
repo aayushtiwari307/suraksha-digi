@@ -3,7 +3,7 @@
 const { isNonEmptyString } = require('../utils/validators');
 const { analyzeAndStoreMessage } = require('../services/messageAnalysisService');
 
-const analyzeSharedMessage = async (req, res) => {
+const createDeviceMessageHandler = (source, label) => async (req, res) => {
   try {
     const body = req.body || {};
     const { rawMessage, sender = '' } = body;
@@ -33,7 +33,7 @@ const analyzeSharedMessage = async (req, res) => {
       elderId: req.deviceElderId,
       rawMessage: rawMessage.trim(),
       sender: sender.trim(),
-      source: 'device_share',
+      source,
     });
 
     return res.status(200).json({
@@ -42,7 +42,7 @@ const analyzeSharedMessage = async (req, res) => {
     });
   } catch (error) {
     // Do not log SMS content or potentially sensitive error details.
-    console.error('Shared-message analysis failed');
+    console.error(label + ' failed');
 
     return res.status(500).json({
       success: false,
@@ -51,4 +51,17 @@ const analyzeSharedMessage = async (req, res) => {
   }
 };
 
-module.exports = { analyzeSharedMessage };
+const analyzeSharedMessage = createDeviceMessageHandler(
+  'device_share',
+  'Shared-message analysis'
+);
+
+const analyzeAutomaticallyDetectedMessage = createDeviceMessageHandler(
+  'auto_device',
+  'Automatic message analysis'
+);
+
+module.exports = {
+  analyzeSharedMessage,
+  analyzeAutomaticallyDetectedMessage,
+};
