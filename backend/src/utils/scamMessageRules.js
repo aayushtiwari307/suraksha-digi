@@ -202,14 +202,14 @@ const classifyMessage = (input) => {
   }
 
   const suspiciousRules = [
-    { code: 'courier_redelivery_link', pattern: /\b(?:parcel|courier|india post|delivery)\b.{0,140}\b(?:address|redelivery|deliver|parcel)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b)/i },
-    { code: 'refund_verification_link', pattern: /\b(?:refund|tax refund|income tax refund)\b.{0,150}\b(?:verify|confirm|update)\b.{0,60}\b(?:bank|account|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b)/i },
+    { code: 'courier_redelivery_link', pattern: /\b(?:parcel|courier|india post|delivery)\b.{0,140}\b(?:address|redelivery|deliver|parcel)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|\[LINK REDACTED\])/i },
+    { code: 'refund_verification_link', pattern: /\b(?:refund|tax refund|income tax refund)\b.{0,150}\b(?:verify|confirm|update)\b.{0,60}\b(?:bank|account|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|\[LINK REDACTED\])/i },
     { code: 'prize_processing_fee', pattern: /\b(?:prize|lottery|winnings?|won)\b.{0,110}\b(?:processing fee|registration fee|claim fee|pay)\b/i },
-    { code: 'kyc_action_link', pattern: /\b(?:kyc|sim kyc|aadhaar|pan)\b.{0,140}\b(?:update|submit|verify|expired|incomplete|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|whatsapp)/i },
-    { code: 'payment_or_penalty_link', pattern: /\b(?:fastag|penalty|fine|investment|double returns|registration fee)\b.{0,140}\b(?:pay|transfer|fee|upi|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|upi\s+id)/i },
+    { code: 'kyc_action_link', pattern: /\b(?:kyc|sim kyc|aadhaar|pan)\b.{0,140}\b(?:update|submit|verify|expired|incomplete|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|whatsapp|\[LINK REDACTED\])/i },
+    { code: 'payment_or_penalty_link', pattern: /\b(?:fastag|penalty|fine|investment|double returns|registration fee)\b.{0,140}\b(?:pay|transfer|fee|upi|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|upi\s+id|\[LINK REDACTED\])/i },
     { code: 'urgent_callback', pattern: /\b(?:customer care|support|officer|agent|bank)\b.{0,100}\b(?:call back|call|save this number)\b.{0,90}\b(?:urgently|immediately|account details|update your account)\b/i },
     { code: 'loan_release_fee', pattern: /\b(?:loan|approved)\b.{0,100}\b(?:pay|fee|charge|file charge)\b.{0,100}\b(?:release|disburse|agent|upi)\b/i },
-    { code: 'suspicious_link_action', pattern: /\b(?:open|click|visit)\b.{0,70}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b).{0,100}\b(?:enter|submit|confirm|delivery information|personal details)\b/i },
+    { code: 'suspicious_link_action', pattern: /\b(?:open|click|visit)\b.{0,70}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|\[LINK REDACTED\]).{0,100}\b(?:enter|submit|confirm|delivery information|personal details)\b/i },
   ];
 
   for (const rule of suspiciousRules) {
