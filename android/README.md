@@ -99,6 +99,9 @@ Two real bugs were found and fixed while validating this against a live device:
 
 ## Known limitations
 
+- The on-device pre-filter currently relies on English-language patterns. It is a first-pass candidate detector, not a guarantee that every scam (especially regional-language or novel wording) will be detected.
+
+
 This is a portfolio/demo project, not a published or production app — it hasn't gone through Play Store review, security auditing, or multi-device-manufacturer QA.
 
 - SMS parsing is regex/keyword-based, tuned to common Indian bank SMS formats — won't catch every wording variation.
