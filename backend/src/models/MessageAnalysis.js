@@ -48,7 +48,7 @@ const messageAnalysisSchema = new mongoose.Schema({
   },
   source: {
     type: String,
-    enum: ['manual'],
+    enum: ['manual', 'device_share'],
     default: 'manual',
   },
   // Automatic expiry limits retention of even redacted message content.

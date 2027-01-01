@@ -152,6 +152,39 @@ try {
     assert.strictEqual(service.mergeVerdicts(VERDICTS.NO_WARNING_SIGNS, VERDICTS.UNKNOWN), VERDICTS.NO_WARNING_SIGNS);
     assert.strictEqual(service.mergeVerdicts(VERDICTS.UNKNOWN, VERDICTS.NO_WARNING_SIGNS), VERDICTS.UNKNOWN);
     console.log('PASS | verdict merge never downgrades the deterministic result');
+    // Phase 4: verify the service persists the source and redacts shared messages.
+    const sharedAnalysis = await service.analyzeAndStoreMessage({
+      elderId: '507f1f77bcf86cd799439011',
+      rawMessage: 'Please share your OTP 654321 with support immediately.',
+      sender: '9876543210',
+      source: 'device_share',
+    });
+
+    assert.strictEqual(sharedAnalysis.verdict, VERDICTS.HIGH_RISK);
+    assert.strictEqual(savedDocument.source, 'device_share');
+    assert.ok(!savedDocument.redactedText.includes('654321'));
+    assert.ok(!savedDocument.sender.includes('9876543210'));
+    assert.ok(!Object.prototype.hasOwnProperty.call(savedDocument, 'rawMessage'));
+    console.log('PASS | device_share source is persisted correctly');
+    console.log('PASS | shared-message sensitive data is redacted before persistence');
+
+    // Existing callers that omit source must retain the manual default.
+    await service.analyzeAndStoreMessage({
+      elderId: '507f1f77bcf86cd799439011',
+      rawMessage: 'Your OTP for net banking login is 123456. Do not share this code with anyone.',
+    });
+
+    assert.strictEqual(savedDocument.source, 'manual');
+    console.log('PASS | existing manual analysis source remains the default');
+
+    assert.ok(savedDocument.expiresAt instanceof Date);
+    const retentionMs = savedDocument.expiresAt.getTime() - Date.now();
+    assert.ok(
+      retentionMs > 89 * 24 * 60 * 60 * 1000 &&
+      retentionMs < 91 * 24 * 60 * 60 * 1000,
+      'Message analysis retention must remain approximately 90 days'
+    );
+    console.log('PASS | message analysis retains the 90-day expiry');
   } finally {
     if (hadGeminiKey) process.env.GEMINI_API_KEY = oldGeminiKey;
     else delete process.env.GEMINI_API_KEY;
