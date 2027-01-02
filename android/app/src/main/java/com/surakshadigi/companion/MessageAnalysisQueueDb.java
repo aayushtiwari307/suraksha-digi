@@ -10,7 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Separate short-lived queue for redacted, automatically detected scam candidates. */
-public final class MessageAnalysisQueueDb extends SQLiteOpenHelper {
+public final class MessageAnalysisQueueDb extends SQLiteOpenHelper
+        implements UploadRunner.Store<MessageAnalysisQueueDb.Event> {
     private static final String DB_NAME = "surakshadigi_analysis_queue.db";
     private static final int VERSION = 1;
     private static final long MAX_LOCAL_AGE_MS = 7L * 24L * 60L * 60L * 1000L;
@@ -41,7 +42,8 @@ public final class MessageAnalysisQueueDb extends SQLiteOpenHelper {
     @Override public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
         long cutoff = System.currentTimeMillis() - MAX_LOCAL_AGE_MS;
-        db.delete("messages", "created_at < ?", new String[]{String.valueOf(cutoff)});
+        int expired = db.delete("messages", "created_at < ?", new String[]{String.valueOf(cutoff)});
+        if (expired > 0) Diag.log("analysis queue: removed " + expired + " item(s) older than 7 days");
     }
 
     public boolean enqueue(String eventId, String redactedMessage, long receivedAt) {
@@ -85,11 +87,34 @@ public final class MessageAnalysisQueueDb extends SQLiteOpenHelper {
         );
     }
 
-    public void markFailed(String eventId) {
+    @Override public String id(Event event) { return event.eventId; }
+
+    @Override public boolean isPending(String eventId) {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM messages WHERE event_id=? AND status='pending'", new String[]{eventId})) {
+            return cursor.moveToFirst();
+        }
+    }
+
+    public int failedCount() {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM messages WHERE status='failed'", null)) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+        }
+    }
+
+    /** Puts server-rejected messages back in the queue (the Retry button). */
+    public int requeueFailed() {
+        ContentValues values = new ContentValues();
+        values.put("status", "pending");
+        return getWritableDatabase().update("messages", values, "status=?", new String[]{"failed"});
+    }
+
+    public void markFailed(String eventId, String error) {
         ContentValues values = new ContentValues();
         values.put("status", "failed");
         values.put("attempts", 1);
-        values.put("last_error", "Rejected by server");
+        values.put("last_error", error);
         getWritableDatabase().update("messages", values, "event_id=?", new String[]{eventId});
     }
 

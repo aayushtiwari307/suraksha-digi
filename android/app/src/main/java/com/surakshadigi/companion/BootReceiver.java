@@ -7,7 +7,8 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
-        UploadJobService.schedule(context);
-        MessageAnalysisUploadJobService.schedule(context);
+        boolean transaction = UploadJobService.schedule(context);
+        boolean analysis = MessageAnalysisUploadJobService.schedule(context);
+        Diag.log("boot: jobs scheduled transaction=" + transaction + " analysis=" + analysis);
     }
 }

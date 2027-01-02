@@ -446,7 +446,9 @@ public class MainActivity extends Activity {
                 JSONObject json = new JSONObject(response.body);
                 String token = json.optString("token", "");
                 if (token.isEmpty()) throw new Exception("Server did not return a device token");
-                SecureStore.saveToken(this, token);
+                synchronized (QueueDb.DEVICE_STATE_LOCK) {
+                    SecureStore.saveToken(this, token);
+                }
                 JSONObject device = json.optJSONObject("device");
                 String elderName = device == null ? "elder" : device.optString("elderName", "elder");
                 runOnUiThread(() -> {
@@ -475,19 +477,27 @@ public class MainActivity extends Activity {
             showError("Pair the device before retrying uploads");
             return;
         }
+        int pendingTransactions;
+        int pendingAnalysis;
+        int requeued;
+        synchronized (QueueDb.DEVICE_STATE_LOCK) {
+            QueueDb db = new QueueDb(this);
+            requeued = db.requeueFailed();
+            pendingTransactions = db.pendingCount();
+            db.close();
+            MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(this);
+            requeued += analysisDb.requeueFailed();
+            pendingAnalysis = analysisDb.pendingCount();
+            analysisDb.close();
+        }
         boolean transactionScheduled = UploadJobService.schedule(this);
         boolean analysisScheduled = MessageAnalysisUploadJobService.schedule(this);
-        QueueDb db = new QueueDb(this);
-        int pendingTransactions = db.pendingCount();
-        db.close();
-        MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(this);
-        int pendingAnalysis = analysisDb.pendingCount();
-        analysisDb.close();
         boolean scheduled = transactionScheduled && analysisScheduled;
         if (scheduled) {
             setStatus("Retry scheduled", (pendingTransactions + pendingAnalysis) + " pending event(s) will be uploaded when network is available", false);
             showToast("Retry scheduled");
-            log("Upload jobs scheduled · transaction=" + pendingTransactions + " automatic-analysis=" + pendingAnalysis);
+            log("Upload jobs scheduled · pending: transaction=" + pendingTransactions
+                    + " automatic-analysis=" + pendingAnalysis + " · re-queued rejected=" + requeued);
         } else {
             setStatus("Retry could not be scheduled", "Android JobScheduler is unavailable", true);
             showToast("Could not schedule retry");
@@ -513,50 +523,52 @@ public class MainActivity extends Activity {
         setBusy(true);
         setStatus("Unpairing…", "Removing this phone's credential and clearing unsent local SMS events", false);
         executor.execute(() -> {
-            synchronized (QueueDb.DEVICE_STATE_LOCK) {
-                try {
-                    String token = SecureStore.getToken(this);
-                    ApiClient.Response response = ApiClient.delete(AppPrefs.getServerUrl(this), "/devices/me", token);
-                    SecureStore.clearToken(this);
-                    QueueDb db = new QueueDb(this);
-                    db.clearAllEvents();
-                    db.close();
-                    clearAutomaticAnalysisQueue();
-                    UploadJobService.cancel(this);
-                    MessageAnalysisUploadJobService.cancel(this);
-                    runOnUiThread(() -> {
-                        if (response.isSuccess()) {
-                            setStatus("Device unpaired", "This phone can now be paired to another elder · unsent local SMS events were cleared", false);
-                            showToast("Device unpaired");
-                            log("Remote unpair successful · local queue cleared");
-                        } else {
-                            setStatus("Unpaired locally", "Server returned HTTP " + response.code + " · credential cleared and local SMS queue cleared", false);
-                            showToast("Local device credential cleared");
-                            log("Remote unpair response: HTTP " + response.code + " · local queue cleared");
-                        }
-                        setBusy(false);
-                    });
-                } catch (Exception e) {
-                    SecureStore.clearToken(this);
-                    try {
-                        QueueDb db = new QueueDb(this);
-                        db.clearAllEvents();
-                        db.close();
-                        UploadJobService.cancel(this);
-                        MessageAnalysisUploadJobService.cancel(this);
-                        clearAutomaticAnalysisQueue();
-                    } catch (Exception ignored) {
-                        // Local credential is still cleared even if queue cleanup fails.
+            try {
+                final String server = AppPrefs.getServerUrl(this);
+                final int code = UnpairFlow.run(QueueDb.DEVICE_STATE_LOCK, new UnpairFlow.Local() {
+                    @Override public String token() throws Exception {
+                        return SecureStore.getToken(MainActivity.this);
                     }
-                    log("Unpair error: " + safeMessage(e) + " · local queue cleared");
-                    runOnUiThread(() -> {
-                        setStatus("Unpaired locally", "Server could not be reached, but the local credential and unsent SMS queue were cleared", false);
-                        showToast("Unpaired locally");
-                        setBusy(false);
-                    });
-                }
+                    @Override public void wipe() {
+                        wipeLocalPairing();
+                    }
+                }, token -> ApiClient.delete(server, "/devices/me", token).code);
+                runOnUiThread(() -> {
+                    if (code >= 200 && code < 300) {
+                        setStatus("Device unpaired", "This phone can now be paired to another elder · unsent local SMS events were cleared", false);
+                        showToast("Device unpaired");
+                        log("Remote unpair successful · local queue cleared");
+                    } else {
+                        setStatus("Unpaired locally", "Server returned HTTP " + code + " · credential cleared and local SMS queue cleared", false);
+                        showToast("Local device credential cleared");
+                        log("Remote unpair response: HTTP " + code + " · local queue cleared");
+                    }
+                    setBusy(false);
+                });
+            } catch (Exception e) {
+                log("Unpair error: " + safeMessage(e) + " · local queue cleared");
+                runOnUiThread(() -> {
+                    setStatus("Unpaired locally", "Server could not be reached, but the local credential and unsent SMS queue were cleared", false);
+                    showToast("Unpaired locally");
+                    setBusy(false);
+                });
             }
         });
+    }
+
+    private void wipeLocalPairing() {
+        SecureStore.clearToken(this);
+        try {
+            QueueDb db = new QueueDb(this);
+            db.clearAllEvents();
+            db.close();
+            clearAutomaticAnalysisQueue();
+            UploadJobService.cancel(this);
+            MessageAnalysisUploadJobService.cancel(this);
+        } catch (Exception error) {
+            // The credential is already cleared even if queue cleanup fails.
+            Diag.log("unpair: local cleanup failed " + error.getClass().getSimpleName());
+        }
     }
 
     private void refreshStatus() {
@@ -565,13 +577,24 @@ public class MainActivity extends Activity {
                 updatePermissionLabel();
                 return;
             }
-            QueueDb db = new QueueDb(this);
-            int pending = db.pendingCount();
-            db.close();
+            int pending;
+            int rejected;
+            synchronized (QueueDb.DEVICE_STATE_LOCK) {
+                QueueDb db = new QueueDb(this);
+                pending = db.pendingCount();
+                rejected = db.failedCount();
+                db.close();
+                MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(this);
+                pending += analysisDb.pendingCount();
+                rejected += analysisDb.failedCount();
+                analysisDb.close();
+            }
             boolean paired = SecureStore.hasToken(this);
             setStatusInternal(
                     paired ? "Status: paired" : "Status: not paired",
-                    pending + " pending SMS event(s) · updates automatically",
+                    pending + " pending SMS event(s)"
+                            + (rejected > 0 ? " · " + rejected + " rejected by server (tap Retry)" : "")
+                            + " · updates automatically",
                     false,
                     false
             );

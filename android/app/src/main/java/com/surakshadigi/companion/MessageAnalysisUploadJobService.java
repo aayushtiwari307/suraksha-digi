@@ -8,14 +8,15 @@ import android.content.Context;
 
 import org.json.JSONObject;
 
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Uploads only redacted messages selected by the on-device scam pre-filter. */
 public class MessageAnalysisUploadJobService extends JobService {
     private static final int JOB_ID = 4102;
-    private ExecutorService executor;
+    private static final Object UPLOAD_LOCK = new Object();
+    private volatile AtomicBoolean stopped;
 
     public static boolean schedule(Context context) {
         android.app.job.JobScheduler scheduler =
@@ -44,79 +45,55 @@ public class MessageAnalysisUploadJobService extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters params) {
-        executor = Executors.newSingleThreadExecutor();
-        executor.execute(() -> {
+        final AtomicBoolean stop = new AtomicBoolean();
+        stopped = stop;
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        worker.execute(() -> {
             boolean retry;
             try {
-                retry = uploadPending();
-            } catch (Exception ignored) {
+                retry = uploadPending(stop);
+            } catch (Exception error) {
+                Diag.log("analysis job: failed " + error.getClass().getSimpleName());
                 retry = true;
             }
-            jobFinished(params, retry);
-            ExecutorService current = executor;
-            executor = null;
-            if (current != null) current.shutdown();
+            // After onStopJob, Android has already rescheduled this run.
+            if (!stop.get()) jobFinished(params, retry);
         });
+        worker.shutdown();
         return true;
     }
 
-    private boolean uploadPending() {
-        synchronized (QueueDb.DEVICE_STATE_LOCK) {
-            Context context = getApplicationContext();
-            String token;
-            try {
-                token = SecureStore.getToken(context);
-            } catch (Exception error) {
-                return false;
-            }
-            if (token == null || token.isEmpty()) return false;
-
-            MessageAnalysisQueueDb db = new MessageAnalysisQueueDb(context);
-            boolean retry = false;
-            try {
-                List<MessageAnalysisQueueDb.Event> events = db.pending(20);
-                for (MessageAnalysisQueueDb.Event event : events) {
-                    try {
+    private boolean uploadPending(AtomicBoolean stop) {
+        final Context context = getApplicationContext();
+        MessageAnalysisQueueDb db = new MessageAnalysisQueueDb(context);
+        try {
+            return UploadRunner.run("analysis", QueueDb.DEVICE_STATE_LOCK, UPLOAD_LOCK, db,
+                    SecureStore.uploadAuth(context),
+                    (event, token) -> {
                         JSONObject payload = new JSONObject();
+                        payload.put("eventId", event.eventId);
                         payload.put("rawMessage", event.redactedMessage);
                         payload.put("sender", "");
-
                         ApiClient.Response response = ApiClient.postJson(
-                                AppPrefs.getServerUrl(context),
-                                "/devices/auto-message",
-                                payload,
-                                token
-                        );
-
-                        if (response.isSuccess()) {
-                            JSONObject responseBody = new JSONObject(response.body);
-                            JSONObject analysis = responseBody.optJSONObject("analysis");
-                            MessageAnalysisNotifier.notifyIfRisk(context, analysis);
-                            db.markSent(event.eventId);
-                        } else if (response.code == 401 || response.code == 403) {
-                            // Keep redacted messages queued for a later successful re-pair.
-                            SecureStore.clearToken(context);
-                            return true;
-                        } else if (response.code == 429 || response.code >= 500) {
-                            db.markRetry(event.eventId, "Temporary server response: HTTP " + response.code);
-                            retry = true;
-                        } else {
-                            db.markFailed(event.eventId);
-                        }
-                    } catch (Exception error) {
-                        db.markRetry(event.eventId, error.getClass().getSimpleName());
-                        retry = true;
-                    }
-                }
-                return retry || db.pendingCount() > 0;
-            } finally {
-                db.close();
-            }
+                                AppPrefs.getServerUrl(context), "/devices/auto-message", payload, token);
+                        return new UploadRunner.Reply(response.code, response.body);
+                    },
+                    (event, body) -> {
+                        JSONObject analysis = new JSONObject(body).optJSONObject("analysis");
+                        if (analysis == null) throw new IllegalStateException("reply has no analysis");
+                        MessageAnalysisNotifier.notifyIfRisk(context, analysis, event.eventId);
+                    },
+                    UploadRunner.ANALYSIS_POLICY,
+                    stop::get,
+                    Diag::log);
+        } finally {
+            db.close();
         }
     }
 
     @Override public boolean onStopJob(JobParameters params) {
-        if (executor != null) executor.shutdownNow();
+        AtomicBoolean stop = stopped;
+        if (stop != null) stop.set(true);
         return true;
     }
 }

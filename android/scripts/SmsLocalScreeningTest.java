@@ -52,6 +52,30 @@ public final class SmsLocalScreeningTest {
         check("Oversized SMS is ignored", false,
                 SmsScamFilter.shouldAnalyze("A".repeat(2001)));
 
+        String fakeDebitOne = "Rs 9999 debited from your account. Call 9876543210 immediately to reverse this transaction.";
+        String fakeDebitTwo = "Rs 50000 deducted. Contact this number immediately to recover your money.";
+        String blockedAccount = "Your bank account has been blocked. Call 9876543210 to reactivate it.";
+        check("mobile-origin urgent debit reversal is screened", true,
+                SmsScamFilter.shouldAnalyze(fakeDebitOne, "9876543210"));
+        check("mobile-origin urgent deduction recovery is screened", true,
+                SmsScamFilter.shouldAnalyze(fakeDebitTwo, "+91 98765 43210"));
+        check("mobile-origin urgent debit reversal accepts local leading zero format", true,
+                SmsScamFilter.shouldAnalyze(fakeDebitOne, "09876543210"));
+        check("mobile-origin blocked-account callback is screened", true,
+                SmsScamFilter.shouldAnalyze(blockedAccount, "9876543210"));
+        check("same debit-reversal wording from a bank header does not use mobile-only rule", false,
+                SmsScamFilter.shouldAnalyze(fakeDebitTwo, "VM-SBIINB"));
+        check("official bank transaction disclaimer stays local", false,
+                SmsScamFilter.shouldAnalyze(
+                        "Rs 500 debited from A/c XX1234. If this was not you, contact official customer care through your bank's official app. Never share your OTP or PIN.",
+                        "VM-SBIINB"));
+        check("fake debit alert stays out of transaction upload path", false,
+                TransactionSmsRules.looksLikeTransaction("9876543210", fakeDebitOne,
+                        "SBIINB,HDFCBK,ICICIB,ICICBK,AXISBK,KOTAKB,PNBSMS,BOIIND"));
+        String redactedDebit = SmsPrivacy.redact(fakeDebitOne);
+        check("debit callback phone number is redacted before upload", true,
+                redactedDebit.contains("[PHONE REDACTED]") && !redactedDebit.contains("9876543210"));
+
         String secrets = "OTP 654321; 123456 is your OTP; PIN: 4321; phone 9876543210; +91 98765 43210; +1 415 555 2671; "
                 + "PAN ABCDE1234F; Aadhaar 123456789012; card 4111111111111111; "
                 + "A/c XX1234; balance INR 12,450.00; email aayush@example.com; "

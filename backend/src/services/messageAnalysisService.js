@@ -91,7 +91,25 @@ const shouldCallGemini = ({ verdict }) =>
   verdict !== VERDICTS.HIGH_RISK
   && verdict !== VERDICTS.NO_WARNING_SIGNS;
 
-const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '', source = 'manual' }) => {
+// Rebuilds the API reply from a stored record, for a repeated upload.
+const toResponse = (doc) => ({
+  id: String(doc._id),
+  category: doc.category,
+  verdict: doc.verdict,
+  confidence: doc.confidence,
+  reasons: [...doc.reasonCodes].map(code => REASON_TEXT[code]).filter(Boolean),
+  advice: ACTION_ADVICE[doc.verdict],
+  aiEnhanced: doc.aiEnhanced,
+  redactedText: doc.redactedText,
+  createdAt: doc.createdAt,
+});
+
+const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '', source = 'manual', eventId }) => {
+  if (eventId) {
+    const existing = await MessageAnalysis.findOne({ elderId, eventId });
+    if (existing) return toResponse(existing);
+  }
+
   const ruleResult = classifyMessage(rawMessage);
   const redactedText = redactSensitiveData(rawMessage);
   const redactedSender = redactSensitiveData(sender).slice(0, 120);
@@ -117,8 +135,9 @@ const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '', source
 
   // A bounded retention period is applied to redacted content as well.
   const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
-  const analysis = await MessageAnalysis.create({
+  const record = {
     elderId,
+    ...(eventId ? { eventId } : {}),
     sender: redactedSender,
     redactedText,
     category: ruleResult.category,
@@ -128,7 +147,18 @@ const analyzeAndStoreMessage = async ({ elderId, rawMessage, sender = '', source
     aiEnhanced,
     source: ['device_share', 'auto_device'].includes(source) ? source : 'manual',
     expiresAt,
-  });
+  };
+
+  let analysis;
+  try {
+    analysis = await MessageAnalysis.create(record);
+  } catch (error) {
+    // Two copies of one upload raced; the unique index let only one insert.
+    if (!eventId || error.code !== 11000) throw error;
+    const existing = await MessageAnalysis.findOne({ elderId, eventId });
+    if (!existing) throw error;
+    return toResponse(existing);
+  }
 
   return {
     id: String(analysis._id),

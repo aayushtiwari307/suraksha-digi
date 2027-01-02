@@ -7,6 +7,8 @@ const createDeviceMessageHandler = (source, label) => async (req, res) => {
   try {
     const body = req.body || {};
     const { rawMessage, sender = '' } = body;
+    // Optional, so that an older APK keeps working. Only automatic uploads retry.
+    const eventId = source === 'auto_device' ? body.eventId : undefined;
 
     if (!req.deviceElderId) {
       return res.status(401).json({
@@ -29,11 +31,19 @@ const createDeviceMessageHandler = (source, label) => async (req, res) => {
       });
     }
 
+    if (eventId !== undefined && !(typeof eventId === 'string' && /^[a-f0-9]{64}$/.test(eventId))) {
+      return res.status(400).json({
+        success: false,
+        message: 'eventId must be a 64-character lowercase hex string',
+      });
+    }
+
     const analysis = await analyzeAndStoreMessage({
       elderId: req.deviceElderId,
       rawMessage: rawMessage.trim(),
       sender: sender.trim(),
       source,
+      ...(eventId ? { eventId } : {}),
     });
 
     return res.status(200).json({

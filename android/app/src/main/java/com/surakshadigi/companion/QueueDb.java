@@ -9,7 +9,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import java.util.ArrayList;
 import java.util.List;
 
-public final class QueueDb extends SQLiteOpenHelper {
+public final class QueueDb extends SQLiteOpenHelper implements UploadRunner.Store<QueueDb.Event> {
     private static final String DB_NAME = "surakshadigi_queue.db";
     private static final int VERSION = 1;
 
@@ -47,6 +47,28 @@ public final class QueueDb extends SQLiteOpenHelper {
         values.put("status", "pending");
         values.put("created_at", System.currentTimeMillis());
         return getWritableDatabase().insertWithOnConflict("events", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1;
+    }
+
+    @Override public String id(Event event) { return event.eventId; }
+
+    @Override public boolean isPending(String eventId) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM events WHERE event_id=? AND status='pending'", new String[]{eventId})) {
+            return c.moveToFirst();
+        }
+    }
+
+    public int failedCount() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM events WHERE status='failed'", null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    /** Puts server-rejected events back in the queue (the Retry button). */
+    public int requeueFailed() {
+        ContentValues values = new ContentValues();
+        values.put("status", "pending");
+        return getWritableDatabase().update("events", values, "status=?", new String[]{"failed"});
     }
 
     public List<Event> pending(int limit) {

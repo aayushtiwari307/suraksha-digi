@@ -6,19 +6,23 @@ import android.content.Intent;
 import android.provider.Telephony;
 import android.telephony.SmsMessage;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-
 public class SmsReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         if (intent == null || !Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) return;
 
+        Diag.log("receiver: SMS_RECEIVED");
+
         synchronized (QueueDb.DEVICE_STATE_LOCK) {
-            if (!SecureStore.hasToken(context)) return;
+            if (!SecureStore.hasToken(context)) {
+                Diag.log("receiver: stopped, phone is not paired");
+                return;
+            }
 
             SmsMessage[] messages = Telephony.Sms.Intents.getMessagesFromIntent(intent);
-            if (messages == null || messages.length == 0) return;
+            if (messages == null || messages.length == 0) {
+                Diag.log("receiver: stopped, no PDUs");
+                return;
+            }
 
             StringBuilder body = new StringBuilder();
             String sender = messages[0].getDisplayOriginatingAddress();
@@ -31,66 +35,56 @@ public class SmsReceiver extends BroadcastReceiver {
             }
 
             String raw = body.toString().trim();
-            if (raw.isEmpty()) return;
+            if (raw.isEmpty()) {
+                Diag.log("receiver: stopped, empty body");
+                return;
+            }
+            Diag.log("receiver: parsed parts=" + messages.length);
 
             long stableReceivedAt = receivedAt > 0 ? receivedAt : System.currentTimeMillis();
 
-            // Preserve the existing bank/transaction pipeline exactly as before.
-            if (SmsFilter.looksLikeTransactionSms(context, sender, raw)) {
-                String sanitizedMessage = SmsFilter.redactOtpCodes(raw);
-                String eventId = deterministicEventId(sender, sanitizedMessage, stableReceivedAt);
-                QueueDb db = new QueueDb(context);
-                try {
-                    db.enqueue(eventId, sender, sanitizedMessage, stableReceivedAt);
-                } finally {
-                    db.close();
+            // Bank/transaction pipeline. A failure here must not stop scam screening.
+            try {
+                boolean transaction = SmsFilter.looksLikeTransactionSms(context, sender, raw);
+                Diag.log("transaction: match=" + transaction);
+                if (transaction) {
+                    String sanitizedMessage = SmsFilter.redactOtpCodes(raw);
+                    String eventId = EventIds.transaction(sender, sanitizedMessage, stableReceivedAt);
+                    QueueDb db = new QueueDb(context);
+                    try {
+                        boolean added = db.enqueue(eventId, sender, sanitizedMessage, stableReceivedAt);
+                        Diag.log("transaction: queued new=" + added);
+                    } finally {
+                        db.close();
+                    }
+                    Diag.log("transaction: job scheduled=" + UploadJobService.schedule(context));
                 }
-                UploadJobService.schedule(context);
+            } catch (Exception error) {
+                Diag.log("transaction: failed " + error.getClass().getSimpleName());
             }
 
             // Separately screen every newly received SMS locally. Only a
             // locally detected scam candidate enters the redacted analysis queue.
             try {
-                if (SmsScamFilter.shouldAnalyze(raw)) {
+                boolean candidate = SmsScamFilter.shouldAnalyze(raw, sender);
+                Diag.log("screening: candidate=" + candidate);
+                if (candidate) {
                     String redacted = SmsPrivacy.redact(raw);
-                    String analysisEventId = deterministicAnalysisEventId(sender, redacted, stableReceivedAt);
+                    String analysisEventId = EventIds.analysis(
+                            AppPrefs.getOrCreateEventSalt(context), sender, redacted, stableReceivedAt);
                     MessageAnalysisQueueDb analysisDb = new MessageAnalysisQueueDb(context);
                     try {
-                        analysisDb.enqueue(analysisEventId, redacted, stableReceivedAt);
+                        boolean added = analysisDb.enqueue(analysisEventId, redacted, stableReceivedAt);
+                        Diag.log("screening: redacted and queued new=" + added);
                     } finally {
                         analysisDb.close();
                     }
-                    MessageAnalysisUploadJobService.schedule(context);
+                    Diag.log("screening: job scheduled=" + MessageAnalysisUploadJobService.schedule(context));
                 }
-            } catch (Exception ignored) {
+            } catch (Exception error) {
                 // A failure in scam screening must never block transaction ingestion.
+                Diag.log("screening: failed " + error.getClass().getSimpleName());
             }
-        }
-    }
-
-    private static String deterministicEventId(String sender, String message, long receivedAt) {
-        String normalizedSender = sender == null ? "" : sender.trim();
-        String normalizedMessage = message == null ? "" : message.trim().replaceAll("\\s+", " ");
-        return sha256(normalizedSender + "|" + receivedAt + "|" + normalizedMessage);
-    }
-
-    // The automatic analysis queue does not persist the originating phone number.
-    private static String deterministicAnalysisEventId(String sender, String redactedMessage, long receivedAt) {
-        String normalizedSender = sender == null ? "" : sender.trim();
-        String normalizedMessage = redactedMessage == null ? "" : redactedMessage.trim().replaceAll("\\s+", " ");
-        // Sender participates only in the one-way event hash; it is not stored or uploaded.
-        return sha256(normalizedSender + "|" + receivedAt + "|" + normalizedMessage);
-    }
-
-    private static String sha256(String source) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(source.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte b : digest) hex.append(String.format("%02x", b & 0xff));
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-256 not available", e);
         }
     }
 }

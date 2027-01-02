@@ -39,6 +39,14 @@ public final class SmsScamFilter {
     private static final Pattern IDENTITY_DOCUMENT_REQUEST = Pattern.compile(
             "(?is)\\b(?:send|share|upload|whatsapp)\\b.{0,100}?\\b(?:photo|copy|image|aadhaar|pan|passport|identity document)\\b.{0,100}?\\b(?:whatsapp|account|suspension|blocked|verification)\\b"
     );
+    // A debit/deduction claim followed by an urgent request to contact a supplied
+    // party to reverse or recover the money is suspicious when it arrives from a
+    // personal Indian mobile sender. The sender itself is never uploaded.
+    private static final Pattern DEBIT_RECOVERY_CALLBACK = Pattern.compile(
+            "(?is)\\b(?:debited|deducted|withdrawn)\\b.{0,140}?\\b(?:call|contact|message|whatsapp)\\b"
+                    + ".{0,110}?\\b(?:immediately|urgent(?:ly)?|right\\s+now|now|today)\\b"
+                    + ".{0,70}?\\b(?:reverse|recover|refund|undo|cancel|restore)\\b"
+    );
 
     private SmsScamFilter() {}
 
@@ -66,6 +74,15 @@ public final class SmsScamFilter {
     }
 
     public static boolean shouldAnalyze(String message) {
+        return shouldAnalyze(message, null);
+    }
+
+    /**
+     * Sender-aware entry point. Only the high-signal debit-recovery callback
+     * rule depends on a personal mobile sender; all other scam rules remain
+     * independent of sender identity.
+     */
+    public static boolean shouldAnalyze(String message, String sender) {
         if (message == null) return false;
         String text = message.trim();
         if (text.length() < 8 || text.length() > 2000) return false;
@@ -77,6 +94,16 @@ public final class SmsScamFilter {
                 || hasUnnegatedMatch(text, SUSPICIOUS_LINK_ACTION)
                 || hasUnnegatedMatch(text, URGENT_CALLBACK)
                 || hasUnnegatedMatch(text, PRIZE_FEE)
-                || hasUnnegatedMatch(text, IDENTITY_DOCUMENT_REQUEST);
+                || hasUnnegatedMatch(text, IDENTITY_DOCUMENT_REQUEST)
+                || (isIndianMobileSender(sender)
+                    && hasUnnegatedMatch(text, DEBIT_RECOVERY_CALLBACK));
+    }
+
+    private static boolean isIndianMobileSender(String sender) {
+        if (sender == null || sender.isEmpty()) return false;
+        String digits = sender.replaceAll("[^0-9]", "");
+        if (digits.length() == 12 && digits.startsWith("91")) digits = digits.substring(2);
+        if (digits.length() == 11 && digits.startsWith("0")) digits = digits.substring(1);
+        return digits.matches("[6-9]\\d{9}");
     }
 }

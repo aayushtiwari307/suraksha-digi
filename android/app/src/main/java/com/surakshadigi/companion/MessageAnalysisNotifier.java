@@ -15,10 +15,15 @@ public final class MessageAnalysisNotifier {
 
     private MessageAnalysisNotifier() {}
 
-    public static void notifyIfRisk(Context context, JSONObject analysis) {
+    public static void notifyIfRisk(Context context, JSONObject analysis, String eventId) {
         if (analysis == null) return;
         String verdict = analysis.optString("verdict", "UNKNOWN");
-        if (!"HIGH_RISK".equals(verdict) && !"SUSPICIOUS".equals(verdict)) return;
+        if (!"HIGH_RISK".equals(verdict) && !"SUSPICIOUS".equals(verdict)) {
+            Diag.log("notification: not needed, verdict is not a warning");
+            return;
+        }
+        // One notification per SMS: a repeated upload replaces it instead of adding another.
+        int notificationId = eventId.hashCode() & 0x7fffffff;
 
         NotificationManager manager =
                 (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -45,7 +50,7 @@ public final class MessageAnalysisNotifier {
         openApp.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(
                 context,
-                (int) (System.currentTimeMillis() & 0x7fffffff),
+                notificationId,
                 openApp,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
@@ -61,14 +66,17 @@ public final class MessageAnalysisNotifier {
                 .setStyle(new Notification.BigTextStyle().bigText(advice))
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_WARNING)
+                .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .build();
 
         try {
-            manager.notify((int) (System.currentTimeMillis() & 0x7fffffff), notification);
-        } catch (SecurityException ignored) {
+            manager.notify(notificationId, notification);
+            boolean enabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.N || manager.areNotificationsEnabled();
+            Diag.log("notification: posted, app notifications enabled=" + enabled);
+        } catch (SecurityException error) {
             // Android 13+ may have notifications disabled by the user.
+            Diag.log("notification: blocked by permission");
         }
     }
 }
