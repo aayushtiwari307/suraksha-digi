@@ -8,6 +8,7 @@ public final class AppPrefs {
     private static final String SERVER_URL = "server_url";
     private static final String DEVICE_ID = "device_id";
     private static final String BANK_SENDERS = "bank_senders";
+    private static final String EVENT_SALT = "event_salt";
     private static final String DEFAULT_SERVER = "https://suraksha-digi-backend.onrender.com/api";
     private static final String DEFAULT_SENDERS = "SBIINB,HDFCBK,ICICIB,ICICBK,AXISBK,KOTAKB,PNBSMS,BOIIND";
 
@@ -30,6 +31,15 @@ public final class AppPrefs {
         if (existing != null && !existing.isEmpty()) return existing;
         String generated = java.util.UUID.randomUUID().toString();
         prefs(context).edit().putString(DEVICE_ID, generated).apply();
+        return generated;
+    }
+
+    /** Random per-install value that never leaves the phone. See EventIds.analysis. */
+    static String getOrCreateEventSalt(Context context) {
+        String existing = prefs(context).getString(EVENT_SALT, null);
+        if (existing != null && !existing.isEmpty()) return existing;
+        String generated = java.util.UUID.randomUUID().toString();
+        prefs(context).edit().putString(EVENT_SALT, generated).apply();
         return generated;
     }
 

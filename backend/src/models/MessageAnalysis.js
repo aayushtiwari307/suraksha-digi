@@ -48,8 +48,13 @@ const messageAnalysisSchema = new mongoose.Schema({
   },
   source: {
     type: String,
-    enum: ['manual', 'device_share'],
+    enum: ['manual', 'device_share', 'auto_device'],
     default: 'manual',
+  },
+  // Set only by automatic device uploads, so that a retry returns the first
+  // record. No default: documents without it must stay out of the unique index.
+  eventId: {
+    type: String,
   },
   // Automatic expiry limits retention of even redacted message content.
   expiresAt: {
@@ -60,5 +65,9 @@ const messageAnalysisSchema = new mongoose.Schema({
 
 messageAnalysisSchema.index({ elderId: 1, createdAt: -1 });
 messageAnalysisSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+messageAnalysisSchema.index(
+  { elderId: 1, eventId: 1 },
+  { unique: true, partialFilterExpression: { eventId: { $type: 'string' } } }
+);
 
 module.exports = mongoose.model('MessageAnalysis', messageAnalysisSchema);

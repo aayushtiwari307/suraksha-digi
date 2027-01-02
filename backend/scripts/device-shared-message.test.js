@@ -136,7 +136,7 @@ const check = (name, condition, detail = '') => {
   );
 };
 
-const sendRequest = (port, body, token) => {
+const sendRequest = (port, body, token, route = '/shared-message') => {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : JSON.stringify(body);
 
@@ -157,7 +157,7 @@ const sendRequest = (port, body, token) => {
       {
         hostname: '127.0.0.1',
         port,
-        path: '/api/devices/shared-message',
+        path: '/api/devices' + route,
         method: 'POST',
         headers,
       },
@@ -318,7 +318,25 @@ const run = async () => {
       recorded?.source === 'device_share'
     );
 
-    // 5. Input validation checks.
+    // 5. Automatic analysis has a separate route and persistence source.
+    const auto = await sendRequest(
+      port,
+      { rawMessage: 'Please share your OTP now.' },
+      token,
+      '/auto-message'
+    );
+
+    check(
+      'Automatic candidate endpoint accepts an authenticated device',
+      auto.statusCode === 200,
+      `HTTP ${auto.statusCode}`
+    );
+    check(
+      'Automatic endpoint persists the auto_device source',
+      analysisCalls[1]?.source === 'auto_device'
+    );
+
+    // 6. Input validation checks.
     const callsBeforeValidation = analysisCalls.length;
 
     const missingMessage = await sendRequest(

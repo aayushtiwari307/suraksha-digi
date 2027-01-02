@@ -28,6 +28,8 @@ Elderly people are the most targeted group for UPI and OTP scams, and the people
 A family member signs in to a dashboard, adds an elder, and optionally pairs the elder's Android phone. From then on:
 
 - **Fraud monitoring.** Incoming bank and UPI SMS are detected on the phone, parsed, scored against deterministic fraud signals, and raised as alerts on the family dashboard, with a plain-language explanation in English and Hindi.
+- **Automatic scam-message screening.** While a phone is paired and SMS permission is granted, conservative rules screen each newly received SMS locally. Only likely scam candidates are redacted and sent to the separate message-analysis endpoint; ordinary personal messages stay on the phone. The app does not read the existing SMS inbox or history.
+- **User-initiated analysis.** A user can also share a specific message from their SMS app, review it, and explicitly tap Analyze.
 - **Medication monitoring.** Doses are scheduled per elder, and a server-side job detects missed doses and raises severity-based alerts even when nobody has the dashboard open.
 - **One decision-maker.** The risk score is computed by the application. Gemini only explains a decision that has already been made. It never decides, and it is instructed not to invent evidence.
 
@@ -52,6 +54,9 @@ flowchart LR
     A["Bank SMS on elder's phone"] --> B["Android companion<br/>SMS filter + offline queue"]
     S["Simulate SMS page"] --> E
     B -- "HTTPS + scoped device JWT" --> E["Express API<br/>/api/devices/sms-event"]
+    B -- "Locally detected candidate; redacted first" --> M["Message analysis API<br/>/api/devices/auto-message"]
+    M --> MA[("MessageAnalysis<br/>auto_device, 90-day TTL")]
+    MA --> AN["Private on-device warning"]
     E --> P["SMS parser<br/>regex first, Gemini fallback"]
     P --> F["Deterministic<br/>fraud signals"]
     F --> R["Risk score and level"]
@@ -264,7 +269,7 @@ k6 run -e MODE=dup -e VUS=20 scripts/load.js    # duplicate-retry path
 
 - Family and elder accounts use JWT auth with bcrypt-hashed passwords. Android uses a separate, device-scoped JWT.
 - Pairing is one-time: a 12-character code, valid for 10 minutes, exchanged for a device token that is encrypted at rest with the Android Keystore.
-- The Android app **does not read the SMS inbox**. It reacts only to new messages that look like bank transactions, and everything else is ignored and never transmitted.
+- The Android app **does not read the SMS inbox or history**. It reacts only to new SMS broadcasts. The transaction path forwards bank-like events; a separate local pre-filter forwards only likely scam candidates after redaction. Ordinary messages are not uploaded.
 - Role and ownership checks on protected routes, so a family can only reach its own elders.
 - Helmet headers, rate limiting on login, registration, forgot-password and device pairing, input validation, secrets in environment variables, HTTPS-only traffic from the app.
 - Forgot-password responses never reveal whether an account exists.
@@ -371,7 +376,7 @@ Runs the fraud engine, auth flow, fraud service, device pairing and device SMS e
 | Transactions | `POST /api/transactions/ingest-sms` · `GET /api/transactions/elder/:id` |
 | Alerts | `GET /api/alerts/elder/:id` · `PUT /api/alerts/resolve/:id` |
 | AI helpers | `POST /api/ai/analyze-transaction`, `/hindi-guidance`, `/safety-message` |
-| Android device | `POST /api/devices/pair`, `/sms-event` · `DELETE /api/devices/me` |
+| Android device | `POST /api/devices/pair`, `/sms-event`, `/auto-message`, `/shared-message` · `DELETE /api/devices/me` |
 
 ---
 

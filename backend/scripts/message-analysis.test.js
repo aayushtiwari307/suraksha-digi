@@ -38,6 +38,13 @@ for (const text of [
 }
 console.log('PASS | shortened and newer-TLD links are detected by scam rules');
 
+assert.strictEqual(
+  classifyMessage('Your parcel is waiting. Open [LINK REDACTED] and enter delivery information to arrange redelivery.').verdict,
+  VERDICTS.SUSPICIOUS,
+  'A locally redacted URL marker must preserve link evidence for backend classification.'
+);
+console.log('PASS | backend scam rules recognize locally redacted link evidence');
+
 const sensitive = 'Your OTP for net banking login is 812734. PIN: 4321. Call 9876543210 or +1 415 555 2671. A/c XX1234. Card 4111111111111111. PAN ABCDE1234F. UPI ramesh@okaxis, merchant@axl and store@okicici. Mail aayush@example.com. Avl Bal: INR 12,450.00. Visit https://example.com/verify?token=secret or bit.ly/short?token=short-secret or example.xyz/kyc?ref=private';
 const redacted = redactSensitiveData(sensitive);
 for (const secret of ['812734', '4321', '9876543210', '+1 415 555 2671', 'XX1234', '4111111111111111', 'ABCDE1234F', 'ramesh@okaxis', 'merchant@axl', 'store@okicici', 'aayush@example.com', '12,450.00', 'https://example.com/verify', 'bit.ly/short', 'short-secret', 'example.xyz/kyc', 'private']) {
@@ -176,6 +183,15 @@ try {
 
     assert.strictEqual(savedDocument.source, 'manual');
     console.log('PASS | existing manual analysis source remains the default');
+
+    await service.analyzeAndStoreMessage({
+      elderId: '507f1f77bcf86cd799439011',
+      rawMessage: 'Please share your OTP 123456 with support immediately.',
+      source: 'auto_device',
+    });
+
+    assert.strictEqual(savedDocument.source, 'auto_device');
+    console.log('PASS | automatic device analysis source is persisted distinctly');
 
     assert.ok(savedDocument.expiresAt instanceof Date);
     const retentionMs = savedDocument.expiresAt.getTime() - Date.now();

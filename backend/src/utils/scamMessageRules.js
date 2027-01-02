@@ -26,6 +26,7 @@ const REASON_TEXT = Object.freeze({
   urgent_callback: 'The message asks you to urgently call a number supplied in the message to update account details.',
   loan_release_fee: 'The message asks for an upfront fee to release an approved loan.',
   suspicious_link_action: 'The message asks you to open a link and submit personal or delivery information.',
+  suspicious_debit_callback: 'The message claims money was debited and urgently directs you to contact someone to reverse or recover it.',
   bank_security_disclaimer: 'The message is a security reminder telling you not to share confidential details.',
   remote_access_disclaimer: 'The message is a security reminder telling you not to grant remote access or share your screen.',
   otp_delivery: 'The message appears to be an OTP delivery and does not ask you to disclose the code.',
@@ -42,9 +43,12 @@ const ACTION_ADVICE = Object.freeze({
   UNKNOWN: 'The message could not be confidently classified. Do not open unexpected links or call numbers in it; verify through an official channel.',
 });
 
-const URL_OR_DOMAIN = /(?:https?:\/\/|www\.)\S+|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/i;
+const URL_OR_DOMAIN = /\[LINK REDACTED\]|(?:https?:\/\/|www\.)\S+|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/i;
 const PIVOT_WORDS = /\b(?:but|however|although|though|except|yet|instead)\b/gi;
 const NEGATION_WORDS = /\b(?:not|never|don'?t|won'?t|wont|avoid)\b/i;
+
+// Matches redacted text too: [PHONE REDACTED] may occur between the contact verb and urgency cue.
+const SUSPICIOUS_DEBIT_CALLBACK = /\b(?:debited|deducted|withdrawn)\b.{0,140}\b(?:call|contact|message|whatsapp)\b.{0,130}\b(?:immediately|urgently|right now|now|today)\b.{0,70}\b(?:reverse|recover|refund|undo|cancel|restore)\b/i;
 
 const hasUnnegatedMatch = (message, expression) => {
   const text = String(message || '');
@@ -81,6 +85,7 @@ const classifyMessageCategory = (message) => {
     /\b(?:install|download|grant|enable|allow|give|provide|share)\b.{0,55}?\b(?:remote access|screen\s*share|screen sharing|anydesk|teamviewer|quicksupport)\b|\bshare\s+(?:your\s+)?screen\b/i
   );
   if (credentialDemand || remoteDemand) return 'scam';
+  if (hasUnnegatedMatch(text, SUSPICIOUS_DEBIT_CALLBACK)) return 'scam';
   if (URL_OR_DOMAIN.test(text) && hasUnnegatedMatch(text, /\b(?:click|open|visit|verify|update|submit|confirm|pay|claim|enter)\b/i)) return 'scam';
   if (/\b(?:account|kyc|electricity|power|parcel|courier|delivery|refund|loan|fastag|police|legal)\b/i.test(text)
       && hasUnnegatedMatch(text, /\b(?:blocked|block|frozen|suspended|disconnect|disconnected|urgent|immediately|expire|expired|incomplete|fee|penalty|customs)\b/i)
@@ -202,14 +207,15 @@ const classifyMessage = (input) => {
   }
 
   const suspiciousRules = [
-    { code: 'courier_redelivery_link', pattern: /\b(?:parcel|courier|india post|delivery)\b.{0,140}\b(?:address|redelivery|deliver|parcel)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b)/i },
-    { code: 'refund_verification_link', pattern: /\b(?:refund|tax refund|income tax refund)\b.{0,150}\b(?:verify|confirm|update)\b.{0,60}\b(?:bank|account|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b)/i },
+    { code: 'courier_redelivery_link', pattern: /\b(?:parcel|courier|india post|delivery)\b.{0,140}\b(?:address|redelivery|deliver|parcel)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|\[LINK REDACTED\])/i },
+    { code: 'refund_verification_link', pattern: /\b(?:refund|tax refund|income tax refund)\b.{0,150}\b(?:verify|confirm|update)\b.{0,60}\b(?:bank|account|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|\[LINK REDACTED\])/i },
     { code: 'prize_processing_fee', pattern: /\b(?:prize|lottery|winnings?|won)\b.{0,110}\b(?:processing fee|registration fee|claim fee|pay)\b/i },
-    { code: 'kyc_action_link', pattern: /\b(?:kyc|sim kyc|aadhaar|pan)\b.{0,140}\b(?:update|submit|verify|expired|incomplete|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|whatsapp)/i },
-    { code: 'payment_or_penalty_link', pattern: /\b(?:fastag|penalty|fine|investment|double returns|registration fee)\b.{0,140}\b(?:pay|transfer|fee|upi|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|upi\s+id)/i },
+    { code: 'kyc_action_link', pattern: /\b(?:kyc|sim kyc|aadhaar|pan)\b.{0,140}\b(?:update|submit|verify|expired|incomplete|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|whatsapp|\[LINK REDACTED\])/i },
+    { code: 'payment_or_penalty_link', pattern: /\b(?:fastag|penalty|fine|investment|double returns|registration fee)\b.{0,140}\b(?:pay|transfer|fee|upi|details)\b.{0,100}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|upi\s+id|\[LINK REDACTED\])/i },
     { code: 'urgent_callback', pattern: /\b(?:customer care|support|officer|agent|bank)\b.{0,100}\b(?:call back|call|save this number)\b.{0,90}\b(?:urgently|immediately|account details|update your account)\b/i },
+    { code: 'suspicious_debit_callback', pattern: SUSPICIOUS_DEBIT_CALLBACK },
     { code: 'loan_release_fee', pattern: /\b(?:loan|approved)\b.{0,100}\b(?:pay|fee|charge|file charge)\b.{0,100}\b(?:release|disburse|agent|upi)\b/i },
-    { code: 'suspicious_link_action', pattern: /\b(?:open|click|visit)\b.{0,70}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b).{0,100}\b(?:enter|submit|confirm|delivery information|personal details)\b/i },
+    { code: 'suspicious_link_action', pattern: /\b(?:open|click|visit)\b.{0,70}(?:https?:\/\/|www\.|(?<![@\w])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b|\[LINK REDACTED\]).{0,100}\b(?:enter|submit|confirm|delivery information|personal details)\b/i },
   ];
 
   for (const rule of suspiciousRules) {

@@ -65,6 +65,13 @@ public final class SecureStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply();
     }
 
+    static UploadRunner.Auth uploadAuth(final Context context) {
+        return new UploadRunner.Auth() {
+            @Override public String token() throws Exception { return getToken(context); }
+            @Override public void clear() { clearToken(context); }
+        };
+    }
+
     public static boolean hasToken(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(TOKEN);
     }

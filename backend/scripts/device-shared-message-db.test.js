@@ -93,6 +93,20 @@ const run = async () => {
     assert.strictEqual(result.verdict, 'HIGH_RISK');
     console.log('PASS | Expected HIGH_RISK verdict returned');
 
+    const automaticResult = await analyzeAndStoreMessage({
+      elderId: testElderId,
+      rawMessage: 'Please share your OTP 135790 with support immediately.',
+      source: 'auto_device',
+    });
+    const automaticSaved = await MessageAnalysis.findOne({
+      _id: automaticResult.id,
+      elderId: testElderId,
+    }).lean();
+
+    assert.ok(automaticSaved);
+    assert.strictEqual(automaticSaved.source, 'auto_device');
+    console.log('PASS | Automatic analysis source is persisted as auto_device');
+
     console.log('\n=== REAL MONGODB VERIFICATION SUMMARY ===');
     console.log('All database verification checks passed.');
   } finally {

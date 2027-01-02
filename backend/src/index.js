@@ -15,6 +15,7 @@ const transactionRoutes = require('./routes/transactionRoutes');
 const messageAnalysisRoutes = require('./routes/messageAnalysisRoutes');
 const { startMissedMedicationJob } = require('./jobs/missedMedicationJob');
 const deviceRoutes = require('./routes/deviceRoutes');
+const MessageAnalysis = require('./models/MessageAnalysis');
 const authRoutes = require('./routes/authRoutes');
 
 const app = express();
@@ -65,6 +66,14 @@ app.get('/', (req, res) => {
 // ever run against a database that hasn't connected.
 const startServer = async () => {
   await connectDB();
+  // Retry de-duplication depends on the unique { elderId, eventId } index. Build it
+  // before accepting requests, whatever autoIndex is set to, and fail loudly if we cannot.
+  try {
+    await MessageAnalysis.createIndexes();
+  } catch (error) {
+    console.error('Index creation failed (code ' + error.code + '). Not starting.');
+    process.exit(1);
+  }
   startMissedMedicationJob();
 
   const PORT = process.env.PORT || 5000;

@@ -3,10 +3,12 @@
 const { isNonEmptyString } = require('../utils/validators');
 const { analyzeAndStoreMessage } = require('../services/messageAnalysisService');
 
-const analyzeSharedMessage = async (req, res) => {
+const createDeviceMessageHandler = (source, label) => async (req, res) => {
   try {
     const body = req.body || {};
     const { rawMessage, sender = '' } = body;
+    // Optional, so that an older APK keeps working. Only automatic uploads retry.
+    const eventId = source === 'auto_device' ? body.eventId : undefined;
 
     if (!req.deviceElderId) {
       return res.status(401).json({
@@ -29,11 +31,19 @@ const analyzeSharedMessage = async (req, res) => {
       });
     }
 
+    if (eventId !== undefined && !(typeof eventId === 'string' && /^[a-f0-9]{64}$/.test(eventId))) {
+      return res.status(400).json({
+        success: false,
+        message: 'eventId must be a 64-character lowercase hex string',
+      });
+    }
+
     const analysis = await analyzeAndStoreMessage({
       elderId: req.deviceElderId,
       rawMessage: rawMessage.trim(),
       sender: sender.trim(),
-      source: 'device_share',
+      source,
+      ...(eventId ? { eventId } : {}),
     });
 
     return res.status(200).json({
@@ -42,7 +52,7 @@ const analyzeSharedMessage = async (req, res) => {
     });
   } catch (error) {
     // Do not log SMS content or potentially sensitive error details.
-    console.error('Shared-message analysis failed');
+    console.error(label + ' failed');
 
     return res.status(500).json({
       success: false,
@@ -51,4 +61,17 @@ const analyzeSharedMessage = async (req, res) => {
   }
 };
 
-module.exports = { analyzeSharedMessage };
+const analyzeSharedMessage = createDeviceMessageHandler(
+  'device_share',
+  'Shared-message analysis'
+);
+
+const analyzeAutomaticallyDetectedMessage = createDeviceMessageHandler(
+  'auto_device',
+  'Automatic message analysis'
+);
+
+module.exports = {
+  analyzeSharedMessage,
+  analyzeAutomaticallyDetectedMessage,
+};

@@ -24,13 +24,36 @@ Building and pairing the Android app takes a few minutes of setup. If you'd rath
 
 ## How it works
 
-1. Family generates a one-time 12-character pairing code for an elder from the SurakshaDigi web dashboard.
+1. A family member generates a one-time 12-character pairing code for an elder from the SurakshaDigi web dashboard.
 2. The Android app is paired using that code + the backend API URL, generating a stable installation ID and a scoped device JWT.
-3. Once SMS permission is granted, the app listens for `SMS_RECEIVED` broadcasts.
-4. Only messages that look like bank/transaction SMS (based on currency patterns and keywords like "debited", "credited", "UPI", "A/c") are forwarded — regular texts are never read or transmitted.
-5. Matching events are queued locally in SQLite and uploaded to the backend's fraud-ingestion API.
-6. Failed uploads (e.g. no network) automatically retry via `JobScheduler`.
-7. The backend parses the SMS, scores it against deterministic fraud signals, and raises an alert on the family dashboard if it looks risky.
+3. Once SMS permission is granted, the app reacts to new `SMS_RECEIVED` broadcasts. It does not query or read the existing SMS inbox/history.
+4. Each new message is checked locally by a conservative scam-candidate pre-filter:
+   - Ordinary personal messages, routine promotions, and benign OTP deliveries stay on the phone and are not uploaded.
+   - Messages matching credential-harvesting, remote-access, suspicious-link, urgent account-action, callback, prize-fee, or identity-document patterns are redacted locally and placed in a separate analysis queue.
+   - The automatic queue stores no sender number. Rows older than seven days are purged whenever the queue database is opened.
+5. Bank/UPI transaction-like messages continue through the original transaction queue and `POST /api/devices/sms-event` pipeline unchanged. A message that independently matches scam patterns can also enter the separate redacted analysis queue.
+6. The automatic analysis job uploads redacted candidates to authenticated `POST /api/devices/auto-message`. The backend applies the full scam classifier, stores the result with source `auto_device`, and retains the redacted analysis for 90 days.
+7. `HIGH_RISK` and `SUSPICIOUS` results produce a private phone notification that does not display the original message. Temporary network or rate-limit failures retry through Android `JobScheduler`.
+8. The Share → preview → Analyze flow remains available for a user who wants to submit a particular message manually.
+
+## Local screening tests
+
+The on-device candidate filter and redactor are plain Java and have a standalone JDK test harness. From the `android/` directory in PowerShell:
+
+```powershell
+$testOut = Join-Path $env:TEMP "surakshadigi-screening-test"
+New-Item -ItemType Directory -Force $testOut | Out-Null
+
+javac -d $testOut `
+  app/src/main/java/com/surakshadigi/companion/SmsScamFilter.java `
+  app/src/main/java/com/surakshadigi/companion/SmsPrivacy.java `
+  scripts/SmsLocalScreeningTest.java
+
+if ($LASTEXITCODE -ne 0) { throw "Java screening tests did not compile." }
+
+java -cp $testOut com.surakshadigi.companion.SmsLocalScreeningTest
+if ($LASTEXITCODE -ne 0) { throw "Java screening tests failed." }
+```
 
 ## Tech stack
 
@@ -42,7 +65,10 @@ Building and pairing the Android app takes a few minutes of setup. If you'd rath
 
 ## Security & privacy
 
-- Does **not** read the phone's SMS inbox/history — only reacts to new incoming messages matching a transaction-like pattern.
+- Does **not** read the phone's SMS inbox/history — only reacts to new incoming SMS broadcasts while paired.
+- Every new message is screened locally using conservative patterns. Ordinary messages stay on the phone; only candidate scam messages are sent after OTP/PIN, phone, account, identity, balance, email, UPI-ID and URL redaction.
+- Automatic-analysis queue rows store redacted message text only (no sender number). Rows older than seven days are purged whenever the queue database is opened.
+- Automatic analysis results are stored as `auto_device` with the existing 90-day server retention. Phone notifications for suspicious/high-risk results do not show original message content.
 - Device auth token is encrypted via Android Keystore before storage.
 - Pending events remain local until the backend confirms receipt.
 - Cleartext traffic is disabled at the manifest level; HTTPS only.
@@ -72,6 +98,9 @@ Two real bugs were found and fixed while validating this against a live device:
 - On some OEM Android skins (notably Xiaomi/MIUI), background/battery restrictions independently block SMS delivery even with the manifest fixed — resolved by enabling "No restrictions" battery mode and Autostart for the app.
 
 ## Known limitations
+
+- The on-device pre-filter currently relies on English-language patterns. It is a first-pass candidate detector, not a guarantee that every scam (especially regional-language or novel wording) will be detected.
+
 
 This is a portfolio/demo project, not a published or production app — it hasn't gone through Play Store review, security auditing, or multi-device-manufacturer QA.
 

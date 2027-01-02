@@ -8,13 +8,13 @@ import android.content.Context;
 
 import org.json.JSONObject;
 
-import java.util.List;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class UploadJobService extends JobService {
     private static final int JOB_ID = 4101;
@@ -25,7 +25,8 @@ public class UploadJobService extends JobService {
         formatter.setTimeZone(TimeZone.getTimeZone("UTC"));
         return formatter;
     }
-    private ExecutorService executor;
+    private static final Object UPLOAD_LOCK = new Object();
+    private volatile AtomicBoolean stopped;
 
     public static boolean schedule(Context context) {
         android.app.job.JobScheduler scheduler = (android.app.job.JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
@@ -48,15 +49,21 @@ public class UploadJobService extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters params) {
-        executor = Executors.newSingleThreadExecutor();
-        executor.execute(() -> {
-            boolean retry = uploadPending();
-            jobFinished(params, retry);
-            if (executor != null) {
-                executor.shutdown();
-                executor = null;
+        final AtomicBoolean stop = new AtomicBoolean();
+        stopped = stop;
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        worker.execute(() -> {
+            boolean retry;
+            try {
+                retry = uploadPending(stop);
+            } catch (Exception error) {
+                Diag.log("transaction job: failed " + error.getClass().getSimpleName());
+                retry = true;
             }
+            // After onStopJob, Android has already rescheduled this run.
+            if (!stop.get()) jobFinished(params, retry);
         });
+        worker.shutdown();
         return true;
     }
 
@@ -64,63 +71,34 @@ public class UploadJobService extends JobService {
         return ISO_UTC.format(new Date(receivedAt));
     }
 
-    private boolean uploadPending() {
-        synchronized (QueueDb.DEVICE_STATE_LOCK) {
-            final Context context = getApplicationContext();
-            String token;
-            try {
-                token = SecureStore.getToken(context);
-            } catch (Exception error) {
-                return false;
-            }
-            if (token == null || token.isEmpty()) return false;
-
-            QueueDb db = new QueueDb(context);
-            boolean retry = false;
-            try {
-                List<QueueDb.Event> events = db.pending(20);
-            for (QueueDb.Event event : events) {
-                try {
-                    JSONObject payload = new JSONObject();
-                    payload.put("eventId", event.eventId);
-                    payload.put("sender", event.sender);
-                    payload.put("rawMessage", event.rawMessage);
-                    payload.put("receivedAt", formatReceivedAt(event.receivedAt));
-
-                    ApiClient.Response response = ApiClient.postJson(
-                            AppPrefs.getServerUrl(context),
-                            "/devices/sms-event",
-                            payload,
-                            token
-                    );
-
-                    if (response.isSuccess()) {
-                        db.markSent(event.eventId);
-                    } else if (response.code == 401 || response.code == 403) {
-                        // Keep the event pending so a successful re-pair can upload it later.
-                        SecureStore.clearToken(context);
-                        return true;
-                    } else if (response.code >= 400 && response.code < 500) {
-                        // Validation/business rejection should not retry forever.
-                        db.markFailed(event.eventId, response.body);
-                    } else {
-                        db.markRetry(event.eventId, response.body);
-                        retry = true;
-                    }
-                } catch (Exception error) {
-                    db.markRetry(event.eventId, error.getMessage());
-                    retry = true;
-                }
-            }
-                return retry || db.pendingCount() > 0;
-            } finally {
-                db.close();
-            }
+    private boolean uploadPending(AtomicBoolean stop) {
+        final Context context = getApplicationContext();
+        QueueDb db = new QueueDb(context);
+        try {
+            return UploadRunner.run("transaction", QueueDb.DEVICE_STATE_LOCK, UPLOAD_LOCK, db,
+                    SecureStore.uploadAuth(context),
+                    (event, token) -> {
+                        JSONObject payload = new JSONObject();
+                        payload.put("eventId", event.eventId);
+                        payload.put("sender", event.sender);
+                        payload.put("rawMessage", event.rawMessage);
+                        payload.put("receivedAt", formatReceivedAt(event.receivedAt));
+                        ApiClient.Response response = ApiClient.postJson(
+                                AppPrefs.getServerUrl(context), "/devices/sms-event", payload, token);
+                        return new UploadRunner.Reply(response.code, response.body);
+                    },
+                    (event, body) -> { },
+                    UploadRunner.TRANSACTION_POLICY,
+                    stop::get,
+                    Diag::log);
+        } finally {
+            db.close();
         }
     }
 
     @Override public boolean onStopJob(JobParameters params) {
-        if (executor != null) executor.shutdownNow();
+        AtomicBoolean stop = stopped;
+        if (stop != null) stop.set(true);
         return true;
     }
 }
